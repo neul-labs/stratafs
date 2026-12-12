@@ -610,11 +610,11 @@ func (e *Engine) searchHybridInDatabase(db *database.DB, req *SearchRequest, que
 	combined_results AS (
 		-- Combine and score results
 		SELECT
-			chunk_id,
-			file_id,
-			content,
-			offset,
-			length,
+			all_chunks.chunk_id,
+			fc.file_id,
+			fc.content,
+			fc.offset,
+			fc.length,
 			COALESCE(fts.fts_score * fts.fts_weight, 0) +
 			COALESCE(vec.vector_score * vec.vector_weight, 0) as combined_score,
 			fts.fts_score,

@@ -98,6 +98,16 @@ func NewMonitor(cfg *config.Config) (*Monitor, error) {
 
 		// Initialize MCP server
 		m.mcpServer = protocol.NewModelContextProtocol(m.databases, m.searchEngine)
+
+		// Start queue workers so parse/embed/index jobs actually get processed.
+		// Upstream v0.2.1 never called StartWorkers; jobs queued forever.
+		processor := queue.NewStrataFSProcessor(cfg, m.databases, embedder, jobQueue, m.searchEngine)
+		workerCount := cfg.Worker.Count
+		if workerCount <= 0 {
+			workerCount = 2
+		}
+		jobQueue.StartWorkers(workerCount, processor)
+		fmt.Printf("Started %d queue workers\n", workerCount)
 	}
 
 	return m, nil
