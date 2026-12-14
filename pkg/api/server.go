@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,7 +23,11 @@ type Server struct {
 	queue        *queue.Queue
 	searchEngine *search.Engine
 	server       *http.Server
+	addr         string
 }
+
+// defaultAPIPort is used when the server has no config.
+const defaultAPIPort = 8080
 
 // SearchResult represents a search result
 type SearchResult struct {
@@ -41,7 +46,9 @@ func NewServer(cfg *config.Config, databases map[string]*database.DB, jobQueue *
 	}
 }
 
-// Start starts the HTTP server
+// Start starts the HTTP server on the configured API port (server.api_port,
+// or STRATAFS_API_PORT). The port is bound before Start returns, so an
+// address that is already in use is reported as an error.
 func (s *Server) Start() error {
 	mux := http.NewServeMux()
 
@@ -54,21 +61,37 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/redoc", s.handleRedoc)
 	mux.HandleFunc("/openapi.json", s.handleOpenAPI)
 
+	port := defaultAPIPort
+	if s.config != nil {
+		port = s.config.Server.APIPort
+	}
+
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return fmt.Errorf("failed to listen on port %d: %w", port, err)
+	}
+	s.addr = listener.Addr().String()
+
 	// Create server
 	s.server = &http.Server{
-		Addr:    ":8080",
+		Addr:    s.addr,
 		Handler: mux,
 	}
 
-	// Start server in a goroutine
+	// Serve in a goroutine
 	go func() {
-		fmt.Println("Starting API server on :8080")
-		if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		fmt.Printf("Starting API server on %s\n", s.addr)
+		if err := s.server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			fmt.Printf("API server error: %v\n", err)
 		}
 	}()
 
 	return nil
+}
+
+// Addr returns the address the server is listening on, or "" before Start.
+func (s *Server) Addr() string {
+	return s.addr
 }
 
 // Stop gracefully stops the server

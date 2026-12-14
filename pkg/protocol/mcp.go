@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -16,15 +17,19 @@ import (
 type ModelContextProtocol struct {
 	databases    map[string]*database.DB
 	searchEngine *search.Engine
+	port         int
+	addr         string
 	server       *http.Server
 	wg           sync.WaitGroup
 }
 
-// NewModelContextProtocol creates a new MCP server
-func NewModelContextProtocol(databases map[string]*database.DB, searchEngine *search.Engine) *ModelContextProtocol {
+// NewModelContextProtocol creates a new MCP server that listens on port
+// (server.mcp_port, or STRATAFS_MCP_PORT).
+func NewModelContextProtocol(databases map[string]*database.DB, searchEngine *search.Engine, port int) *ModelContextProtocol {
 	return &ModelContextProtocol{
 		databases:    databases,
 		searchEngine: searchEngine,
+		port:         port,
 	}
 }
 
@@ -38,23 +43,34 @@ func (mcp *ModelContextProtocol) Start() error {
 	mux.HandleFunc("/mcp/documents/", mcp.handleDocuments)
 	mux.HandleFunc("/mcp/resources", mcp.handleResources)
 
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", mcp.port))
+	if err != nil {
+		return fmt.Errorf("failed to listen on port %d: %w", mcp.port, err)
+	}
+	mcp.addr = listener.Addr().String()
+
 	// Create server
 	mcp.server = &http.Server{
-		Addr:    ":8081",
+		Addr:    mcp.addr,
 		Handler: mux,
 	}
 
-	// Start server in a goroutine
+	// Serve in a goroutine
 	mcp.wg.Add(1)
 	go func() {
 		defer mcp.wg.Done()
-		fmt.Println("Starting Model Context Protocol server on :8081")
-		if err := mcp.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		fmt.Printf("Starting Model Context Protocol server on %s\n", mcp.addr)
+		if err := mcp.server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			fmt.Printf("MCP server error: %v\n", err)
 		}
 	}()
 
 	return nil
+}
+
+// Addr returns the address the server is listening on, or "" before Start.
+func (mcp *ModelContextProtocol) Addr() string {
+	return mcp.addr
 }
 
 // Stop stops the MCP server

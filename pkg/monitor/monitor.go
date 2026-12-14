@@ -97,7 +97,7 @@ func NewMonitor(cfg *config.Config) (*Monitor, error) {
 		m.apiServer = api.NewServer(cfg, m.databases, jobQueue, m.searchEngine)
 
 		// Initialize MCP server
-		m.mcpServer = protocol.NewModelContextProtocol(m.databases, m.searchEngine)
+		m.mcpServer = protocol.NewModelContextProtocol(m.databases, m.searchEngine, cfg.Server.MCPPort)
 
 		// Start queue workers so parse/embed/index jobs actually get processed.
 		// Upstream v0.2.1 never called StartWorkers; jobs queued forever.
