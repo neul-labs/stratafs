@@ -22,4 +22,4 @@ mkdocs build --strict
 
 ## Publishing
 
-Pushes to `main` that touch `documentation/**` trigger `.github/workflows/docs.yml`, which builds the site and deploys it to GitHub Pages.
+Pull requests and pushes to `main` that touch `documentation/**` run `.github/workflows/docs.yml`, which checks that the site builds with `mkdocs build --strict`. The workflow does not deploy: GitHub Pages is not enabled for this repository, and the published site at <https://docs.neullabs.com/stratafs/> is not served from it.
