@@ -64,7 +64,13 @@ Open an issue tagged `question` if you're unsure about:
 - Architecture or design decisions
 - Whether a feature is planned
 
-Reaching the maintainer privately: **me@dipankar.name**.
+For anything else, open an issue or start a thread in [Discussions](https://github.com/neul-labs/stratafs/discussions). Security reports go through [private vulnerability reporting](https://github.com/neul-labs/stratafs/security/advisories/new) (see `SECURITY.md`).
+
+## Releasing
+
+1. Move the `[Unreleased]` entries in `CHANGELOG.md` into a new `## [X.Y.Z] - YYYY-MM-DD` section and update the compare links at the bottom.
+2. Tag `vX.Y.Z` and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
+3. The release workflow builds the binaries and the Docker image, creates the GitHub Release with that `CHANGELOG.md` section as its notes, then publishes to PyPI and npm. If the section is missing, the Docker and release jobs fail and nothing is published.
 
 ## Finding something to work on
 
