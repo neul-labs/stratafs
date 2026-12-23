@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Queue worker startup, and an ambiguous column error in hybrid search ([#2](https://github.com/neul-labs/stratafs/pull/2)).
 
 ### Changed
+- Docs and README no longer present the GCS and Azure backends as working; they are marked planned and not implemented.
 - The Documentation workflow no longer deploys to GitHub Pages ([#28](https://github.com/neul-labs/stratafs/pull/28)).
 
 ## [0.2.1] - 2026-05-16

@@ -73,7 +73,7 @@ A built-in [Model Context Protocol](ai-integration/mcp.md) server lets any MCP-a
 
 <div class="feature-card" markdown>
 ### :material-cloud-outline: Multi-storage
-Index local directories, S3, GCS, and Azure Blob with a unified, read-only interface. Each source is isolated in its own SQLite database.
+Index local directories and S3-compatible storage (GCS and Azure Blob are planned) with a unified, read-only interface. Each source is isolated in its own SQLite database.
 </div>
 
 <div class="feature-card" markdown>

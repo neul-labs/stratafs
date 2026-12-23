@@ -32,7 +32,7 @@ StrataFS is designed for local-first use. Putting it on the network requires a f
 
 ## Secrets
 
-- [ ] Cloud credentials (S3 access keys, GCS service-account JSON, Azure account keys) live in `config.json` today. Mount them via a secret-management tool (Kubernetes `Secret`, Docker `secrets`, Vault Agent) rather than baking them into the image.
+- [ ] Cloud credentials (S3 access keys) live in `config.json` today. Mount them via a secret-management tool (Kubernetes `Secret`, Docker `secrets`, Vault Agent) rather than baking them into the image.
 - [ ] Don't commit a populated `config.json` to git.
 - [ ] Rotate cloud credentials on a schedule.
 

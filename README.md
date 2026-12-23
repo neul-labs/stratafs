@@ -252,8 +252,8 @@ The first scan runs at 50–100 files/sec. Searches return in under 100 ms once 
               ┌───────────────────────────┼──────────────────────────┐
               │                           │                          │
        ┌──────▼──────┐            ┌───────▼───────┐          ┌───────▼───────┐
-       │  Local FS   │            │ S3 / GCS /    │          │   Future      │
-       │ (fsnotify)  │            │ Azure Blob    │          │   backends    │
+       │  Local FS   │            │ S3 (GCS and   │          │   Future      │
+       │ (fsnotify)  │            │ Azure planned)│          │   backends    │
        └─────────────┘            └───────────────┘          └───────────────┘
 ```
 

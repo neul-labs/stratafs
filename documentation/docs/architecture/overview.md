@@ -18,7 +18,7 @@ flowchart TB
   Factory[Storage Factory]
 
   Local[Local FS]
-  Cloud[S3 / GCS / Azure]
+  Cloud[S3]
 
   REST --> Search
   MCP --> Search
@@ -41,7 +41,7 @@ The flow is one-directional: storage → monitor → queue → parse/chunk → e
 | --- | --- |
 | `cmd/stratafs` | CLI entry point. Wires config, storage factory, watchers, queue workers, API, and MCP server. |
 | `pkg/config` | Defaults, environment overrides, source helpers. |
-| `pkg/storage`, `pkg/filesystem` | Storage factory + filesystem abstraction. Local, S3, GCS, Azure. |
+| `pkg/storage`, `pkg/filesystem` | Storage factory + filesystem abstraction. Local and S3 (GCS and Azure are stubs). |
 | `pkg/monitor` | Local file watcher (fsnotify) and remote scanner. |
 | `pkg/parsers`, `pkg/chunking` | Parser registry and chunking strategies. |
 | `pkg/queue` | SQLite-backed job queue and StrataFS processor. |
