@@ -406,33 +406,68 @@ func (e *Engine) matchesFilters(file *database.File, directory string, filters *
 }
 
 func (e *Engine) sortResults(results []SearchResult, sortBy, sortOrder string) {
-	sort.Slice(results, func(i, j int) bool {
-		var less bool
-
-		switch sortBy {
-		case "relevance":
-			less = results[i].Score > results[j].Score // Higher score first
-		case "modified":
-			if results[i].Metadata != nil && results[j].Metadata != nil {
-				less = results[i].Metadata.ModifiedAt.After(results[j].Metadata.ModifiedAt)
-			}
-		case "size":
-			if results[i].Metadata != nil && results[j].Metadata != nil {
-				less = results[i].Metadata.Size > results[j].Metadata.Size
-			}
-		case "name":
-			if results[i].Metadata != nil && results[j].Metadata != nil {
-				less = results[i].Metadata.FileName < results[j].Metadata.FileName
-			}
-		default:
-			less = results[i].Score > results[j].Score
+	sort.SliceStable(results, func(i, j int) bool {
+		c := compareSearchResults(&results[i], &results[j], sortBy)
+		if c == 0 {
+			// Equal keys: higher score first, regardless of sort order.
+			return results[i].Score > results[j].Score
 		}
-
 		if sortOrder == "asc" {
-			return !less
+			return c < 0
 		}
-		return less
+		return c > 0
 	})
+}
+
+// zeroFileMetadata stands in for results that carry no metadata, so every
+// result has a well-defined (zero) sort key and the ordering stays total.
+var zeroFileMetadata FileMetadata
+
+// compareSearchResults returns -1, 0 or 1 comparing a and b by sortBy in
+// ascending natural order. The caller flips the sign for descending order.
+func compareSearchResults(a, b *SearchResult, sortBy string) int {
+	ma, mb := &zeroFileMetadata, &zeroFileMetadata
+	if a.Metadata != nil {
+		ma = a.Metadata
+	}
+	if b.Metadata != nil {
+		mb = b.Metadata
+	}
+
+	switch sortBy {
+	case "modified":
+		return compareTimes(ma.ModifiedAt, mb.ModifiedAt)
+	case "created":
+		return compareTimes(ma.CreatedAt, mb.CreatedAt)
+	case "size":
+		switch {
+		case ma.Size < mb.Size:
+			return -1
+		case ma.Size > mb.Size:
+			return 1
+		}
+		return 0
+	case "name":
+		return strings.Compare(ma.FileName, mb.FileName)
+	default: // "relevance" and unknown values
+		switch {
+		case a.Score < b.Score:
+			return -1
+		case a.Score > b.Score:
+			return 1
+		}
+		return 0
+	}
+}
+
+func compareTimes(a, b time.Time) int {
+	switch {
+	case a.Before(b):
+		return -1
+	case a.After(b):
+		return 1
+	}
+	return 0
 }
 
 func (e *Engine) paginateResults(results []SearchResult, offset, limit int) []SearchResult {

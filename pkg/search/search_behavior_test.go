@@ -2,6 +2,7 @@ package search
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -274,6 +275,86 @@ func TestSearchSorting(t *testing.T) {
 				}
 			}
 		})
+
+		// Ordering checks. Fixtures use a unique token so only these files match.
+		base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+		fixtures := []struct {
+			path      string
+			createdAt time.Time
+		}{
+			{"/test/dir/order/b.go", base.Add(2 * time.Hour)},
+			{"/test/dir/order/a.go", base},
+			{"/test/dir/order/c.go", base.Add(1 * time.Hour)},
+			// Duplicate names in different directories exercise name ties.
+			{"/test/dir/order/x/readme.md", base.Add(3 * time.Hour)},
+			{"/test/dir/order/y/readme.md", base.Add(4 * time.Hour)},
+		}
+		for _, f := range fixtures {
+			file, err := db.UpsertFile(f.path, "checksum", 100)
+			if err != nil {
+				t.Fatalf("Failed to create ordering fixture %s: %v", f.path, err)
+			}
+			if _, err := db.GetConn().Exec("UPDATE files SET created_at = ? WHERE id = ?", f.createdAt, file.ID); err != nil {
+				t.Fatalf("Failed to set created_at for %s: %v", f.path, err)
+			}
+			content := "ordering fixture token"
+			embedding, err := embedder.Embed(content)
+			if err != nil {
+				t.Fatalf("Failed to generate embedding for %s: %v", f.path, err)
+			}
+			if _, err := db.UpsertChunk(file.ID, content, embedding, 0, len(content)); err != nil {
+				t.Fatalf("Failed to insert chunk for %s: %v", f.path, err)
+			}
+		}
+
+		orderedPaths := func(sortBy, sortOrder string) []string {
+			t.Helper()
+			resp, err := engine.Search(&SearchRequest{
+				Query:     "ordering",
+				Mode:      SearchModeFullText,
+				Limit:     20,
+				SortBy:    sortBy,
+				SortOrder: sortOrder,
+			})
+			if err != nil {
+				t.Fatalf("Search sort_by=%s sort_order=%s failed: %v", sortBy, sortOrder, err)
+			}
+			var paths []string
+			for _, r := range resp.Results {
+				if strings.HasPrefix(r.FilePath, "/test/dir/order/") {
+					paths = append(paths, r.FilePath)
+				}
+			}
+			return paths
+		}
+
+		assertPaths := func(name string, got, want []string) {
+			t.Helper()
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("%s: got %v, want %v", name, got, want)
+			}
+		}
+
+		assertPaths("created_asc",
+			orderedPaths("created", "asc"),
+			[]string{"/test/dir/order/a.go", "/test/dir/order/c.go", "/test/dir/order/b.go",
+				"/test/dir/order/x/readme.md", "/test/dir/order/y/readme.md"})
+		assertPaths("created_desc",
+			orderedPaths("created", "desc"),
+			[]string{"/test/dir/order/y/readme.md", "/test/dir/order/x/readme.md",
+				"/test/dir/order/b.go", "/test/dir/order/c.go", "/test/dir/order/a.go"})
+
+		// Duplicate names tie on name, so only the name ordering is checked,
+		// not the relative order of the two readme.md files.
+		nameAsc := orderedPaths("name", "asc")
+		if len(nameAsc) != len(fixtures) {
+			t.Fatalf("name_asc: expected %d results, got %d (%v)", len(fixtures), len(nameAsc), nameAsc)
+		}
+		for i := 1; i < len(nameAsc); i++ {
+			if filepath.Base(nameAsc[i-1]) > filepath.Base(nameAsc[i]) {
+				t.Errorf("name_asc: %s sorted before %s", nameAsc[i-1], nameAsc[i])
+			}
+		}
 	}
 }
 
