@@ -51,7 +51,7 @@ The flow is one-directional: storage → monitor → queue → parse/chunk → e
 | `pkg/api`, `pkg/protocol` | REST API and MCP server. |
 | `pkg/fsbridge` | FUSE / WinFsp filesystem export. |
 
-Supporting utilities live in `internal/utils`. Deployment tooling (Docker, installers, packages) lives at the top level.
+Deployment tooling (Docker, installers, packages) lives at the top level.
 
 ## Storage layer
 
