@@ -267,10 +267,10 @@ func (c *SeparatorChunker) Chunk(text string, options ChunkOptions) ([]Chunk, er
 	return chunks, nil
 }
 
-// SentenceChunker implements sentence-aware chunking
-type SentenceChunker struct {
-	sentenceRegex *regexp.Regexp
-}
+var sentenceBoundary = regexp.MustCompile(`([.!?]+)\s+`)
+
+// SentenceChunker implements sentence-aware chunking.
+type SentenceChunker struct{}
 
 func (c *SentenceChunker) Name() string {
 	return "sentence"
@@ -292,11 +292,6 @@ func (c *SentenceChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<
 	chunkCh := make(chan Chunk, 10)
 	errCh := make(chan error, 1)
 
-	// Initialize regex if needed
-	if c.sentenceRegex == nil {
-		c.sentenceRegex = regexp.MustCompile(`[.!?]+\s+`)
-	}
-
 	go func() {
 		defer close(chunkCh)
 		defer close(errCh)
@@ -309,7 +304,15 @@ func (c *SentenceChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<
 		}
 
 		text := string(content)
-		sentences := c.sentenceRegex.Split(text, -1)
+		boundaries := sentenceBoundary.FindAllStringSubmatchIndex(text, -1)
+		sentences := make([]string, 0, len(boundaries)+1)
+		start := 0
+		for _, boundary := range boundaries {
+			// Keep the punctuation in the sentence and skip the following whitespace.
+			sentences = append(sentences, text[start:boundary[3]])
+			start = boundary[1]
+		}
+		sentences = append(sentences, text[start:])
 
 		var currentChunk strings.Builder
 		var overlapSentences []string
