@@ -150,4 +150,4 @@ STRATAFS_API_PORT=9000 STRATAFS_WORKERS=8 stratafs serve
 
 On first start, `LoadConfig` creates `~/.stratafs/` if it doesn't exist, writes a default `config.json`, and seeds the FastEmbed cache directory. Subsequent starts read the file and re-apply the environment overrides above. The queue database (`queue.db`) is created next to `config.json`.
 
-For local sources, `ValidateSource` checks that `path` exists on disk; for S3 / GCS / Azure sources it checks that `bucket` (or `container`) is set in `credentials`. Anything else — port conflicts, broken credentials, missing model weights — surfaces the first time the affected subsystem starts, not at config load.
+For local sources, `ValidateSource` checks that `path` exists on disk; for S3 sources (and the planned GCS / Azure types) it checks that `bucket` (or `container`) is set in `credentials`. Anything else — port conflicts, broken credentials, missing model weights — surfaces the first time the affected subsystem starts, not at config load.

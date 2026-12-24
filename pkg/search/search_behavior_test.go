@@ -1,6 +1,7 @@
 package search
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -163,6 +164,34 @@ func TestSearchFilters(t *testing.T) {
 			if hasResults != tc.expected {
 				t.Errorf("Filter %s: expected results=%v, got results=%v",
 					tc.name, tc.expected, hasResults)
+			}
+		})
+	}
+}
+
+func TestSearchFiltersExtensionForms(t *testing.T) {
+	testCases := []struct {
+		path       string
+		extensions []string
+		expected   bool
+	}{
+		{"/test/dir/main.go", []string{".go"}, true},
+		{"/test/dir/main.go", []string{"go"}, true},
+		{"/test/dir/main.go", []string{"GO"}, true},
+		{"/test/dir/main.go", []string{"md", " go"}, true},
+		{"/test/dir/Report.PDF", []string{".pdf"}, true},
+		{"/test/dir/main.go", []string{"md"}, false},
+		{"/test/dir/main.go", []string{"o"}, false},
+		{"/test/dir/Makefile", []string{"go"}, false},
+	}
+
+	engine := &Engine{}
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("%s %q", filepath.Base(tc.path), tc.extensions), func(t *testing.T) {
+			file := &database.File{Path: tc.path}
+			filters := &SearchFilters{FileExtensions: tc.extensions}
+			if got := engine.matchesFilters(file, filepath.Dir(tc.path), filters); got != tc.expected {
+				t.Errorf("expected %v, got %v", tc.expected, got)
 			}
 		})
 	}

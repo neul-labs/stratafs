@@ -1,13 +1,13 @@
 # Storage Backends
 
-StrataFS supports four storage backends through a unified interface. All sources are **read-only** — StrataFS never modifies the underlying files.
+StrataFS supports two storage backends today (local filesystem and S3-compatible storage) through a unified interface. Google Cloud Storage and Azure Blob Storage are planned but **not implemented yet**. All sources are **read-only** — StrataFS never modifies the underlying files.
 
 | Backend | `type` | Real-time updates | Credentials |
 | --- | --- | --- | --- |
 | Local filesystem | `local` | Yes (fsnotify) | None |
 | Amazon S3 (and compatibles) | `s3` | Polling | Access key + secret |
-| Google Cloud Storage | `gcs` | Polling | Service account JSON |
-| Azure Blob Storage | `azure` | Polling | Account key |
+| Google Cloud Storage (planned, not implemented) | `gcs` | n/a | Service account JSON |
+| Azure Blob Storage (planned, not implemented) | `azure` | n/a | Account key |
 
 ## Local
 
@@ -59,7 +59,10 @@ The `s3` backend works with anything that speaks the S3 API:
 
 Remote files are fetched to `local_cache_dir`, parsed, embedded, then evicted. Set `worker.scan_interval` higher (e.g. `"5m"`) for large or low-traffic buckets to reduce API costs.
 
-## Google Cloud Storage
+## Google Cloud Storage (planned, not implemented)
+
+!!! warning "Not implemented yet"
+    The `gcs` backend is a stub. Creating a `gcs` source fails with "GCS filesystem not yet implemented", and the remote scanner only logs a warning, so nothing is indexed. Use `s3` or `local` for now. The configuration below is the planned format.
 
 ```json
 {
@@ -78,7 +81,10 @@ Remote files are fetched to `local_cache_dir`, parsed, embedded, then evicted. S
 
 The service account needs the **Storage Object Viewer** role on the target bucket. `credentials_path` may also be a relative path — StrataFS resolves it from the global config directory.
 
-## Azure Blob Storage
+## Azure Blob Storage (planned, not implemented)
+
+!!! warning "Not implemented yet"
+    The `azure` backend is a stub. Creating an `azure` source fails with "the Azure filesystem is not yet implemented", and the remote scanner only logs a warning, so nothing is indexed. Use `s3` or `local` for now. The configuration below is the planned format.
 
 ```json
 {

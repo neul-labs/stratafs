@@ -32,7 +32,7 @@ A **source** is a directory or cloud bucket that StrataFS will index. The simple
 }
 ```
 
-For cloud buckets (S3, GCS, Azure) see [Storage Backends](../user-guide/storage-backends.md).
+For S3 buckets see [Storage Backends](../user-guide/storage-backends.md).
 
 ## 3. Start the daemon
 

@@ -92,7 +92,6 @@ if err != nil {
 ```
 stratafs/
 ├── cmd/stratafs/        # CLI entry point
-├── internal/utils/      # Private helpers
 ├── pkg/                 # Public libraries
 │   ├── api/             # REST server
 │   ├── chunking/        # Chunking strategies

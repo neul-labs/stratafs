@@ -12,10 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Full-text search now filters chunks by file extension, size and modification time, and counts only matching chunks ([#56](https://github.com/neul-labs/stratafs/issues/56)).
+- The extensions filter accepts extensions without a dot and in any case, so `extensions=go,md` from the docs finds files ([#50](https://github.com/neul-labs/stratafs/issues/50)).
 - The server listens on the configured API and MCP ports ([#13](https://github.com/neul-labs/stratafs/pull/13)).
 - Queue worker startup, and an ambiguous column error in hybrid search ([#2](https://github.com/neul-labs/stratafs/pull/2)).
 
 ### Changed
+- Docs and README no longer present the GCS and Azure backends as working; they are marked planned and not implemented.
 - The Documentation workflow no longer deploys to GitHub Pages ([#28](https://github.com/neul-labs/stratafs/pull/28)).
 
 ## [0.2.1] - 2026-05-16

@@ -354,6 +354,16 @@ func (e *Engine) buildFileMetadata(file *database.File, directory string) *FileM
 	}
 }
 
+// normalizeExt puts a file extension in the form the filters compare: lower case,
+// with a leading dot. An empty extension stays empty.
+func normalizeExt(ext string) string {
+	ext = strings.ToLower(strings.TrimSpace(ext))
+	if ext != "" && !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	return ext
+}
+
 func (e *Engine) matchesFilters(file *database.File, directory string, filters *SearchFilters) bool {
 	if filters == nil {
 		return true
@@ -361,10 +371,10 @@ func (e *Engine) matchesFilters(file *database.File, directory string, filters *
 
 	// File extension filter
 	if len(filters.FileExtensions) > 0 {
-		ext := filepath.Ext(file.Path)
+		ext := normalizeExt(filepath.Ext(file.Path))
 		found := false
 		for _, filterExt := range filters.FileExtensions {
-			if ext == filterExt {
+			if ext == normalizeExt(filterExt) {
 				found = true
 				break
 			}

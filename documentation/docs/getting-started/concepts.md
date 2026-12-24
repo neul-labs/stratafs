@@ -4,7 +4,7 @@ A short glossary of the moving parts. Each term has a longer treatment elsewhere
 
 ## Source
 
-A **source** is something StrataFS indexes: a local directory, an S3 bucket prefix, a GCS path, an Azure container, etc. Each source has an `id`, a backend `type`, a `path`, optional credentials, and filters. Each source gets its own SQLite database — there is no shared central store.
+A **source** is something StrataFS indexes: a local directory, an S3 bucket prefix, etc. (GCS and Azure containers are planned but not implemented yet). Each source has an `id`, a backend `type`, a `path`, optional credentials, and filters. Each source gets its own SQLite database — there is no shared central store.
 
 See [Storage Backends](../user-guide/storage-backends.md).
 
