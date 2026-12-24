@@ -5,8 +5,11 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,5 +91,43 @@ func TestProcessParseJobCreatesChunks(t *testing.T) {
 
 	if chunks[0].Content != content {
 		t.Fatalf("expected chunk content %q, got %q", content, chunks[0].Content)
+	}
+}
+
+type failingEmbedder struct {
+	calls int
+	err   error
+}
+
+func (e *failingEmbedder) Embed(text string) ([]float32, error) {
+	e.calls++
+	if e.calls == 2 {
+		return nil, e.err
+	}
+	return []float32{1}, nil
+}
+
+func TestEmbeddingFailureReleasesChunkProducer(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "large.txt")
+	// Enough sentences for over 20 chunks, well beyond the channel buffer.
+	content := strings.Repeat("This sentence is part of a local document. ", 1000)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	embedder := &failingEmbedder{err: errors.New("embedding failed")}
+	processor := NewStrataFSProcessor(&config.Config{}, nil, embedder, nil, nil)
+	baseline := runtime.NumGoroutine()
+	err := processor.processContentStreaming(dir, path, FileInfo{})
+	if !errors.Is(err, embedder.err) || embedder.calls != 2 {
+		t.Fatalf("expected the second embedding to fail, got %d calls and error %v", embedder.calls, err)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for runtime.NumGoroutine() > baseline && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := runtime.NumGoroutine(); got > baseline {
+		t.Fatalf("chunk producer still running after embedding failure: %d goroutines, started with %d", got, baseline)
 	}
 }
