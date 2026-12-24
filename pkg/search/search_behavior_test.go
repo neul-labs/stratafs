@@ -168,6 +168,59 @@ func TestSearchFilters(t *testing.T) {
 	}
 }
 
+func TestFullTextSearchFilters(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	// Full-text search only needs the database, not an embedding model.
+	engine := &Engine{databases: map[string]*database.DB{"/docs": db}}
+	cutoff := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, doc := range []struct {
+		path     string
+		size     int64
+		modified time.Time
+	}{
+		{"/docs/guide.md", 100, cutoff.Add(time.Hour)},
+		{"/docs/notes.txt", 200, cutoff.Add(-time.Hour)},
+	} {
+		file, err := db.UpsertFile(doc.path, "checksum", doc.size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.GetConn().Exec("UPDATE files SET updated_at = ? WHERE id = ?", doc.modified, file.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.UpsertChunk(file.ID, "golang", nil, 0, len("golang")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		filters SearchFilters
+		want    string
+	}{
+		{"extension", SearchFilters{FileExtensions: []string{".md"}}, "/docs/guide.md"},
+		{"min size", SearchFilters{MinSize: int64Ptr(200)}, "/docs/notes.txt"},
+		{"max size", SearchFilters{MaxSize: int64Ptr(100)}, "/docs/guide.md"},
+		{"modified after", SearchFilters{ModifiedAfter: &cutoff}, "/docs/guide.md"},
+		{"modified before", SearchFilters{ModifiedBefore: &cutoff}, "/docs/notes.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := engine.Search(&SearchRequest{
+				Query:   "golang",
+				Mode:    SearchModeFullText,
+				Filters: &tc.filters,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Total != 1 || len(resp.Results) != 1 || resp.Results[0].FilePath != tc.want {
+				t.Errorf("want only %s, got total %d, results %+v", tc.want, resp.Total, resp.Results)
+			}
+		})
+	}
+}
+
 func TestSearchPagination(t *testing.T) {
 	engine, db, embedder := setupSearchTestEngine(t)
 	defer cleanup(engine, db, embedder)

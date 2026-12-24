@@ -154,7 +154,6 @@ func (e *Engine) Search(req *SearchRequest) (*SearchResponse, error) {
 // searchFullText performs FTS5 full-text search
 func (e *Engine) searchFullText(req *SearchRequest) ([]SearchResult, int64, error) {
 	var allResults []SearchResult
-	var totalCount int64
 
 	for dirPath, db := range e.databases {
 		// Apply directory filter if specified
@@ -188,17 +187,20 @@ func (e *Engine) searchFullText(req *SearchRequest) ([]SearchResult, int64, erro
 
 			// Get file metadata
 			if file, err := db.GetFileByID(chunk.FileID); err == nil {
+				if !e.matchesFilters(file, dirPath, req.Filters) {
+					continue
+				}
 				result.FilePath = file.Path
 				result.Metadata = e.buildFileMetadata(file, dirPath)
+			} else if req.Filters != nil {
+				continue // Cannot verify the filters without file metadata.
 			}
 
 			allResults = append(allResults, result)
 		}
-
-		totalCount += int64(len(chunks))
 	}
 
-	return allResults, totalCount, nil
+	return allResults, int64(len(allResults)), nil
 }
 
 // searchFaceted performs metadata-based filtering
