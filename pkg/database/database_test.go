@@ -1,8 +1,10 @@
 package database
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -362,6 +364,75 @@ func TestConcurrentAccess(t *testing.T) {
 	// Wait for both goroutines
 	<-done
 	<-done
+}
+
+func TestConcurrentUpsertChunkSameOffset(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+
+	file, err := db.UpsertFile("/test/race.txt", "checksum", 100)
+	if err != nil {
+		t.Fatalf("Failed to create file: %v", err)
+	}
+
+	// Many writers storing the same chunks at once, as when a retried
+	// ingest overlaps the original run. None of them may fail on the
+	// UNIQUE(file_id, offset) index.
+	const writers, chunks = 16, 20
+	var wg sync.WaitGroup
+	errs := make(chan error, writers*chunks)
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for c := 0; c < chunks; c++ {
+				content := fmt.Sprintf("chunk %d from writer %d", c, w)
+				if _, err := db.UpsertChunk(file.ID, content, []float32{float32(w)}, c*100, len(content)); err != nil {
+					errs <- err
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("concurrent UpsertChunk failed: %v", err)
+	}
+
+	stored, err := db.GetChunksByFileID(file.ID)
+	if err != nil {
+		t.Fatalf("GetChunksByFileID: %v", err)
+	}
+	if len(stored) != chunks {
+		t.Fatalf("got %d chunks, want one per offset (%d)", len(stored), chunks)
+	}
+}
+
+func TestUpsertChunkRestoresSoftDeletedChunk(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+
+	file, err := db.UpsertFile("/test/restore.txt", "checksum", 100)
+	if err != nil {
+		t.Fatalf("Failed to create file: %v", err)
+	}
+	if _, err := db.UpsertChunk(file.ID, "old content", nil, 0, 11); err != nil {
+		t.Fatalf("UpsertChunk: %v", err)
+	}
+	if err := db.SoftDeleteChunksByFileID(file.ID); err != nil {
+		t.Fatalf("SoftDeleteChunksByFileID: %v", err)
+	}
+
+	chunk, err := db.UpsertChunk(file.ID, "new content", nil, 0, 11)
+	if err != nil {
+		t.Fatalf("UpsertChunk after soft delete: %v", err)
+	}
+	if chunk.DeletedAt != nil {
+		t.Errorf("chunk is still marked deleted at %v", chunk.DeletedAt)
+	}
+	if chunk.Content != "new content" {
+		t.Errorf("got content %q, want %q", chunk.Content, "new content")
+	}
 }
 
 // setupTestDB creates a test database in a temporary location
