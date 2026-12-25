@@ -67,12 +67,7 @@ func (c *SimpleChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<-c
 				}
 
 				// Move buffer with overlap
-				overlapSize := options.OverlapSize
-				if overlapSize > chunkSize {
-					overlapSize = chunkSize
-				}
-
-				moveSize := chunkSize - overlapSize
+				moveSize := chunkSize - clampOverlap(options.OverlapSize, chunkSize)
 				copy(buffer, buffer[moveSize:])
 				buffer = buffer[:len(buffer)-moveSize]
 				globalOffset += moveSize
@@ -99,6 +94,18 @@ func (c *SimpleChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<-c
 	}()
 
 	return chunkCh, errCh
+}
+
+// clampOverlap returns an overlap that is always smaller than chunkSize, so that
+// each chunk starts after the previous one.
+func clampOverlap(overlapSize, chunkSize int) int {
+	if overlapSize >= chunkSize {
+		return chunkSize / 2
+	}
+	if overlapSize < 0 {
+		return 0
+	}
+	return overlapSize
 }
 
 // Chunk implements non-streaming version for small text
