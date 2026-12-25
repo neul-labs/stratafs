@@ -120,6 +120,8 @@ The container must already exist. StrataFS will not create it.
 
 Each source has its own `filters` block. Filters apply in order: `include_patterns` first, then `exclude_patterns`, then `max_file_size`, then `ignore_hidden`. Use the `*.ext` style for simple extensions and `**` for recursive matches.
 
+A pattern without `/` is matched against the file name in any directory. A pattern with `/` is matched against the path relative to the source root, so `.git/**` excludes only the top-level `.git`, and `**/.git/**` excludes it at any depth.
+
 ```json
 {
   "filters": {
