@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/neul-labs/stratafs/pkg/config"
@@ -30,12 +31,6 @@ var searchCmd = &cobra.Command{
 			return fmt.Errorf("failed to load config: %w", err)
 		}
 
-		// Initialize embedder
-		embedder, err := embeddings.NewEmbedder(cfg)
-		if err != nil {
-			return fmt.Errorf("failed to initialize embedder: %w", err)
-		}
-
 		// Open databases for all enabled sources
 		databases := make(map[string]*database.DB)
 		for _, source := range cfg.GetEnabledSources() {
@@ -51,6 +46,12 @@ var searchCmd = &cobra.Command{
 
 		if len(databases) == 0 {
 			return fmt.Errorf("no databases available for search")
+		}
+
+		// Initialize embedder
+		embedder, err := embeddings.NewEmbedder(cfg)
+		if err != nil {
+			return fmt.Errorf("failed to initialize embedder: %w", err)
 		}
 
 		// Initialize search engine
@@ -84,26 +85,32 @@ var searchCmd = &cobra.Command{
 			return fmt.Errorf("search failed: %w", err)
 		}
 
-		fmt.Printf("Found %d results in %s (query: %s, mode: %s)\n\n", resp.Total, resp.TimeTaken, resp.Query, resp.Mode)
-		for i, r := range resp.Results {
-			fmt.Printf("%d. %s (score: %.4f)\n", i+1, r.FilePath, r.Score)
-			if r.Snippet != "" {
-				fmt.Printf("   %s\n", r.Snippet)
-			}
-			if includeContent && r.Content != "" {
-				fmt.Printf("   Content: %s\n", r.Content)
-			}
-			fmt.Println()
-		}
-
-		if cmd.Flags().Changed("json") {
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(resp)
-		}
-
-		return nil
+		asJSON, _ := cmd.Flags().GetBool("json")
+		return printResults(cmd.OutOrStdout(), resp, asJSON)
 	},
+}
+
+// printResults writes the search response to w, either as one JSON document or as
+// a list for people to read.
+func printResults(w io.Writer, resp *search.SearchResponse, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(resp)
+	}
+
+	fmt.Fprintf(w, "Found %d results in %s (query: %s, mode: %s)\n\n", resp.Total, resp.TimeTaken, resp.Query, resp.Mode)
+	for i, r := range resp.Results {
+		fmt.Fprintf(w, "%d. %s (score: %.4f)\n", i+1, r.FilePath, r.Score)
+		if r.Snippet != "" {
+			fmt.Fprintf(w, "   %s\n", r.Snippet)
+		}
+		if r.Content != "" {
+			fmt.Fprintf(w, "   Content: %s\n", r.Content)
+		}
+		fmt.Fprintln(w)
+	}
+	return nil
 }
 
 func init() {

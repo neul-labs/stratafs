@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sentence chunks preserve their original ending punctuation ([#54](https://github.com/neul-labs/stratafs/issues/54)).
 - The extensions filter accepts extensions without a dot and in any case, so `extensions=go,md` from the docs finds files ([#50](https://github.com/neul-labs/stratafs/issues/50)).
 - The server listens on the configured API and MCP ports ([#13](https://github.com/neul-labs/stratafs/pull/13)).
+- `stratafs search --json` prints only the JSON document, so it can be piped into `jq` ([#61](https://github.com/neul-labs/stratafs/issues/61)).
 - Queue worker startup, and an ambiguous column error in hybrid search ([#2](https://github.com/neul-labs/stratafs/pull/2)).
 
 ### Changed
