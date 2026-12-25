@@ -3,6 +3,8 @@ package search
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,57 +115,167 @@ func TestSearchWeights(t *testing.T) {
 	}
 }
 
-func TestSearchFilters(t *testing.T) {
-	engine, db, embedder := setupSearchTestEngine(t)
-	defer cleanup(engine, db, embedder)
+var filterCutoff = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	setupSearchTestData(t, db, embedder)
+// stubQueryEmbedder returns a fixed vector so hybrid, vector and weighted search can run
+// without downloading a model. Each test chunk is added to the vector index with the same vector.
+type stubQueryEmbedder struct{}
 
-	testCases := []struct {
-		name     string
-		filters  *SearchFilters
-		expected bool
-	}{
-		{
-			"File extension filter",
-			&SearchFilters{FileExtensions: []string{".go"}},
-			true,
-		},
-		{
-			"Directory filter",
-			&SearchFilters{Directories: []string{"/test/dir"}},
-			true,
-		},
-		{
-			"Size filter",
-			&SearchFilters{MinSize: int64Ptr(10), MaxSize: int64Ptr(10000)},
-			true,
-		},
-		{
-			"Non-matching extension",
-			&SearchFilters{FileExtensions: []string{".xyz"}},
-			false,
-		},
+func (stubQueryEmbedder) GetDimension() int               { return 3 }
+func (stubQueryEmbedder) GetModelName() string            { return "stub" }
+func (stubQueryEmbedder) Embed(string) ([]float32, error) { return []float32{1, 0, 0}, nil }
+
+// filterCase is one filter applied to the two-file index from setupFilterTestEngine.
+type filterCase struct {
+	name    string
+	filters SearchFilters
+	want    []string // expected file paths, sorted; nil means no results
+}
+
+var filterCases = []filterCase{
+	{"extension", SearchFilters{FileExtensions: []string{".md"}}, []string{"/docs/guide.md"}},
+	{"no matching extension", SearchFilters{FileExtensions: []string{".xyz"}}, nil},
+	{"directory", SearchFilters{Directories: []string{"/docs"}}, []string{"/docs/guide.md", "/docs/notes.txt"}},
+	{"other directory", SearchFilters{Directories: []string{"/elsewhere"}}, nil},
+	{"min size", SearchFilters{MinSize: int64Ptr(200)}, []string{"/docs/notes.txt"}},
+	{"max size", SearchFilters{MaxSize: int64Ptr(100)}, []string{"/docs/guide.md"}},
+	{"modified after", SearchFilters{ModifiedAfter: &filterCutoff}, []string{"/docs/guide.md"}},
+	{"modified before", SearchFilters{ModifiedBefore: &filterCutoff}, []string{"/docs/notes.txt"}},
+}
+
+// setupFilterTestEngine indexes two files under /docs. Every chunk is in the vector index,
+// so each search mode can return it.
+func setupFilterTestEngine(t *testing.T) (*Engine, *database.DB) {
+	t.Helper()
+	db := setupTestDB(t)
+	engine, err := NewEngine(map[string]*database.DB{"/docs": db}, stubQueryEmbedder{})
+	if err != nil {
+		db.Close()
+		t.Fatal(err)
 	}
+	vi, err := NewVectorIndex(db.GetConn(), 3)
+	if err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	insertFilterDoc(t, db, vi, "/docs/guide.md", 100, filterCutoff.Add(time.Hour), "golang")
+	insertFilterDoc(t, db, vi, "/docs/notes.txt", 200, filterCutoff.Add(-time.Hour), "golang")
+	return engine, db
+}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := &SearchRequest{
+// insertFilterDoc stores one file with one chunk and adds the stub vector for that chunk.
+func insertFilterDoc(t *testing.T, db *database.DB, vi *VectorIndex, path string, size int64, modified time.Time, content string) {
+	t.Helper()
+	file, err := db.UpsertFile(path, "checksum", size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.GetConn().Exec("UPDATE files SET updated_at = ? WHERE id = ?", modified, file.ID); err != nil {
+		t.Fatal(err)
+	}
+	chunk, err := db.UpsertChunk(file.ID, content, nil, 0, len(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vi.AddVector(chunk.ID, []float32{1, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// resultPaths returns the file paths of results, sorted.
+func resultPaths(results []SearchResult) []string {
+	paths := make([]string, 0, len(results))
+	for _, r := range results {
+		paths = append(paths, r.FilePath)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+func equalPaths(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// runFilterCases runs every filterCase in each mode and checks the file paths returned.
+func runFilterCases(t *testing.T, engine *Engine, modes []SearchMode) {
+	t.Helper()
+	for _, mode := range modes {
+		for _, tc := range filterCases {
+			t.Run(string(mode)+" "+tc.name, func(t *testing.T) {
+				resp, err := engine.Search(&SearchRequest{
+					Query:   "golang",
+					Mode:    mode,
+					Filters: &tc.filters,
+					Limit:   10,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := resultPaths(resp.Results); !equalPaths(got, tc.want) {
+					expect := "no results"
+					if len(tc.want) > 0 {
+						expect = "only " + strings.Join(tc.want, ", ")
+					}
+					t.Errorf("want %s, got %d results: %+v", expect, len(resp.Results), resp.Results)
+				}
+			})
+		}
+	}
+}
+
+func TestSearchFilters(t *testing.T) {
+	engine, db := setupFilterTestEngine(t)
+	defer db.Close()
+	runFilterCases(t, engine, []SearchMode{
+		SearchModeFullText, SearchModeFaceted, SearchModeVector, SearchModeHybrid, SearchModeWeighted,
+	})
+}
+
+func TestHybridAndWeightedSearchFilters(t *testing.T) {
+	engine, db := setupFilterTestEngine(t)
+	defer db.Close()
+	runFilterCases(t, engine, []SearchMode{SearchModeHybrid, SearchModeWeighted})
+}
+
+// TestSearchFiltersOverFetch checks that a match ranked below the first candidate cut-off
+// is still returned when the filter asks for it.
+func TestSearchFiltersOverFetch(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	engine, err := NewEngine(map[string]*database.DB{"/docs": db}, stubQueryEmbedder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vi, err := NewVectorIndex(db.GetConn(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		insertFilterDoc(t, db, vi, fmt.Sprintf("/docs/code/file%02d.go", i), 100, filterCutoff, "golang golang golang")
+	}
+	insertFilterDoc(t, db, vi, "/docs/guide.md", 100, filterCutoff, "golang")
+
+	for _, mode := range []SearchMode{SearchModeHybrid, SearchModeVector} {
+		t.Run(string(mode), func(t *testing.T) {
+			resp, err := engine.Search(&SearchRequest{
 				Query:   "golang",
-				Mode:    SearchModeFaceted,
-				Filters: tc.filters,
-				Limit:   10,
-			}
-
-			response, err := engine.Search(req)
+				Mode:    mode,
+				Filters: &SearchFilters{FileExtensions: []string{".md"}},
+				Limit:   3,
+			})
 			if err != nil {
-				t.Fatalf("Filtered search failed: %v", err)
+				t.Fatal(err)
 			}
-
-			hasResults := len(response.Results) > 0
-			if hasResults != tc.expected {
-				t.Errorf("Filter %s: expected results=%v, got results=%v",
-					tc.name, tc.expected, hasResults)
+			if got := resultPaths(resp.Results); !equalPaths(got, []string{"/docs/guide.md"}) {
+				t.Errorf("want only /docs/guide.md, got %d results: %+v", len(resp.Results), resp.Results)
 			}
 		})
 	}

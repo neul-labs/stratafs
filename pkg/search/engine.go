@@ -364,6 +364,22 @@ func normalizeExt(ext string) string {
 	return ext
 }
 
+// maxFilteredFetch caps how far the candidate set grows when filters drop rows.
+const maxFilteredFetch = 2048
+
+// directoryMatches reports whether results under dirPath can satisfy the directory filter.
+func directoryMatches(dirPath string, filters *SearchFilters) bool {
+	if filters == nil || len(filters.Directories) == 0 {
+		return true
+	}
+	for _, filterDir := range filters.Directories {
+		if strings.HasPrefix(dirPath, filterDir) {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *Engine) matchesFilters(file *database.File, directory string, filters *SearchFilters) bool {
 	if filters == nil {
 		return true
@@ -385,17 +401,8 @@ func (e *Engine) matchesFilters(file *database.File, directory string, filters *
 	}
 
 	// Directory filter
-	if len(filters.Directories) > 0 {
-		found := false
-		for _, filterDir := range filters.Directories {
-			if strings.HasPrefix(directory, filterDir) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
+	if !directoryMatches(directory, filters) {
+		return false
 	}
 
 	// Size filters
@@ -595,8 +602,31 @@ func (e *Engine) searchHybridUnified(req *SearchRequest) ([]SearchResult, int64,
 	return allResults, totalCount, nil
 }
 
-// searchHybridInDatabase performs hybrid search within a single database using unified SQL
+// searchHybridInDatabase performs hybrid search within a single database using unified SQL.
+// Filters run after the SQL candidate cut-off, so the candidate set grows until enough rows survive.
 func (e *Engine) searchHybridInDatabase(db *database.DB, req *SearchRequest, queryEmbedding []float32, weights *SearchWeights, dirPath string) ([]SearchResult, int64, error) {
+	if !directoryMatches(dirPath, req.Filters) {
+		return nil, 0, nil
+	}
+	fetch := req.Limit * 2
+	for {
+		results, scanned, err := e.queryHybridCandidates(db, req, queryEmbedding, weights, dirPath, fetch)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(results) >= req.Limit || scanned < fetch || fetch >= maxFilteredFetch {
+			if len(results) > req.Limit {
+				results = results[:req.Limit]
+			}
+			return results, int64(len(results)), nil
+		}
+		fetch *= 2
+	}
+}
+
+// queryHybridCandidates runs the unified hybrid query with the given candidate limit.
+// It returns the rows that pass the filters and the number of rows the query returned.
+func (e *Engine) queryHybridCandidates(db *database.DB, req *SearchRequest, queryEmbedding []float32, weights *SearchWeights, dirPath string, fetch int) ([]SearchResult, int, error) {
 	// Convert query vector to bytes for sqlite-vec
 	queryBytes := make([]byte, len(queryEmbedding)*4)
 	for i, v := range queryEmbedding {
@@ -685,11 +715,11 @@ func (e *Engine) searchHybridInDatabase(db *database.DB, req *SearchRequest, que
 	rows, err := db.GetConn().Query(query,
 		weights.FullText, // fts_weight
 		req.Query,        // FTS query
-		req.Limit*2,      // FTS limit
+		fetch,            // FTS limit
 		weights.Vector,   // vector_weight
 		queryBytes,       // vector query
-		req.Limit*2,      // vector k parameter
-		req.Limit,        // final limit
+		fetch,            // vector k parameter
+		fetch,            // final limit
 	)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to execute hybrid query: %w", err)
@@ -697,7 +727,9 @@ func (e *Engine) searchHybridInDatabase(db *database.DB, req *SearchRequest, que
 	defer rows.Close()
 
 	var results []SearchResult
+	scanned := 0
 	for rows.Next() {
+		scanned++
 		var result SearchResult
 		var filePath string
 		var fileSize int64
@@ -716,6 +748,11 @@ func (e *Engine) searchHybridInDatabase(db *database.DB, req *SearchRequest, que
 			&updatedAt,
 		)
 		if err != nil {
+			continue
+		}
+
+		file := &database.File{Path: filePath, Size: fileSize, UpdatedAt: updatedAt}
+		if !e.matchesFilters(file, dirPath, req.Filters) {
 			continue
 		}
 
@@ -745,7 +782,7 @@ func (e *Engine) searchHybridInDatabase(db *database.DB, req *SearchRequest, que
 		results = append(results, result)
 	}
 
-	return results, int64(len(results)), nil
+	return results, scanned, nil
 }
 
 // searchVectorUnified performs vector-only search using sqlite-vec
@@ -784,8 +821,31 @@ func (e *Engine) searchVectorUnified(req *SearchRequest) ([]SearchResult, int64,
 	return allResults, int64(len(allResults)), nil
 }
 
-// searchVectorInDatabase performs vector search in a single database
+// searchVectorInDatabase performs vector search in a single database.
+// Filters run after the vector cut-off, so the candidate set grows until enough rows survive.
 func (e *Engine) searchVectorInDatabase(db *database.DB, queryEmbedding []float32, req *SearchRequest, dirPath string) ([]SearchResult, error) {
+	if !directoryMatches(dirPath, req.Filters) {
+		return nil, nil
+	}
+	fetch := req.Limit * 2
+	for {
+		results, scanned, err := e.queryVectorCandidates(db, queryEmbedding, req, dirPath, fetch)
+		if err != nil {
+			return nil, err
+		}
+		if len(results) >= req.Limit || scanned < fetch || fetch >= maxFilteredFetch {
+			if len(results) > req.Limit {
+				results = results[:req.Limit]
+			}
+			return results, nil
+		}
+		fetch *= 2
+	}
+}
+
+// queryVectorCandidates runs the vector query with the given candidate limit.
+// It returns the rows that pass the filters and the number of rows the query returned.
+func (e *Engine) queryVectorCandidates(db *database.DB, queryEmbedding []float32, req *SearchRequest, dirPath string, fetch int) ([]SearchResult, int, error) {
 	// Convert query vector to bytes
 	queryBytes := make([]byte, len(queryEmbedding)*4)
 	for i, v := range queryEmbedding {
@@ -819,14 +879,16 @@ func (e *Engine) searchVectorInDatabase(db *database.DB, queryEmbedding []float3
 	LIMIT ?
 	`
 
-	rows, err := db.GetConn().Query(query, queryBytes, req.Limit, req.Limit)
+	rows, err := db.GetConn().Query(query, queryBytes, fetch, fetch)
 	if err != nil {
-		return nil, fmt.Errorf("failed to execute vector query: %w", err)
+		return nil, 0, fmt.Errorf("failed to execute vector query: %w", err)
 	}
 	defer rows.Close()
 
 	var results []SearchResult
+	scanned := 0
 	for rows.Next() {
+		scanned++
 		var result SearchResult
 		var filePath string
 		var fileSize int64
@@ -845,6 +907,11 @@ func (e *Engine) searchVectorInDatabase(db *database.DB, queryEmbedding []float3
 			&updatedAt,
 		)
 		if err != nil {
+			continue
+		}
+
+		file := &database.File{Path: filePath, Size: fileSize, UpdatedAt: updatedAt}
+		if !e.matchesFilters(file, dirPath, req.Filters) {
 			continue
 		}
 
@@ -875,7 +942,7 @@ func (e *Engine) searchVectorInDatabase(db *database.DB, queryEmbedding []float3
 		results = append(results, result)
 	}
 
-	return results, nil
+	return results, scanned, nil
 }
 
 // searchWeightedUnified performs weighted search with custom weights
