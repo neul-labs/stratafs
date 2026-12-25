@@ -2,6 +2,7 @@ package parsers
 
 import (
 	"fmt"
+	"html"
 	"io"
 	"regexp"
 	"strings"
@@ -50,6 +51,11 @@ func (tp *TextParser) Supports(extension string) bool {
 // HTMLParser handles HTML document parsing
 type HTMLParser struct{}
 
+var (
+	hiddenHTML = regexp.MustCompile(`(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<noscript\b[^>]*>.*?</noscript\s*>`)
+	htmlTag    = regexp.MustCompile(`<[^>]*>`)
+)
+
 // Parse extracts text content from HTML files
 func (hp *HTMLParser) Parse(content io.Reader) (string, error) {
 	data, err := io.ReadAll(content)
@@ -57,23 +63,11 @@ func (hp *HTMLParser) Parse(content io.Reader) (string, error) {
 		return "", fmt.Errorf("failed to read HTML content: %w", err)
 	}
 
-	htmlStr := string(data)
-
-	// Remove script and style content
-	scriptRegex := regexp.MustCompile(`(?s)<script[^>]*>.*?</script>`)
-	htmlStr = scriptRegex.ReplaceAllString(htmlStr, "")
-	styleRegex := regexp.MustCompile(`(?s)<style[^>]*>.*?</style>`)
-	htmlStr = styleRegex.ReplaceAllString(htmlStr, "")
-
-	// Remove HTML tags
-	tagRegex := regexp.MustCompile(`<[^>]*>`)
-	htmlStr = tagRegex.ReplaceAllString(htmlStr, " ")
-
-	// Clean up whitespace
-	htmlStr = regexp.MustCompile(`\s+`).ReplaceAllString(htmlStr, " ")
-	htmlStr = strings.TrimSpace(htmlStr)
-
-	return htmlStr, nil
+	text := hiddenHTML.ReplaceAllString(string(data), "")
+	text = htmlTag.ReplaceAllString(text, " ")
+	// Decode after stripping tags so escaped markup remains searchable text.
+	text = html.UnescapeString(text)
+	return strings.Join(strings.Fields(text), " "), nil
 }
 
 // Supports checks if this parser can handle HTML files

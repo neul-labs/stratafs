@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Indexed files are exposed to native MCP clients as tools and resources over stdio and HTTP; the daemon owns the index so MCP clients share current search results ([#27](https://github.com/neul-labs/stratafs/pull/27)).
 
 ### Fixed
+- HTML indexing decodes entities and excludes comments and hidden script, style, and noscript content ([#67](https://github.com/neul-labs/stratafs/issues/67)).
 - `ChunkerFactory.AvailableStrategies` and `ParserRegistry.GetSupportedExtensions` now return their results sorted, so output is stable across calls.
 - Full-text search now filters chunks by file extension, size and modification time, and counts only matching chunks ([#56](https://github.com/neul-labs/stratafs/issues/56)).
 - Sentence chunks preserve their original ending punctuation ([#54](https://github.com/neul-labs/stratafs/issues/54)).
