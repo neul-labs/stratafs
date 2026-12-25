@@ -2,9 +2,11 @@ package chunking
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // SimpleChunker implements basic fixed-size chunking with overlap
@@ -147,69 +149,110 @@ func (c *SeparatorChunker) ChunkStream(reader io.Reader, options ChunkOptions) (
 	chunkCh := make(chan Chunk, 10)
 	errCh := make(chan error, 1)
 
+	separator := options.Separator
+	if separator == "" {
+		separator = "\n"
+	}
+	chunkSize := options.ChunkSize
+	if chunkSize <= 0 {
+		chunkSize = c.DefaultOptions().ChunkSize
+	}
+
 	go func() {
 		defer close(chunkCh)
 		defer close(errCh)
 
 		scanner := bufio.NewScanner(reader)
-
-		// Set custom split function based on separator
-		if options.Separator == "\n" {
-			scanner.Split(bufio.ScanLines)
-		} else {
-			scanner.Split(c.createSeparatorSplitter(options.Separator))
+		var lastPartial bool
+		scanner.Split(c.createSeparatorSplitter(separator, chunkSize, &lastPartial))
+		// The splitter never returns a token longer than chunkSize, but it
+		// needs to look one separator past that to decide where to cut.
+		maxToken := chunkSize + len(separator) + utf8.UTFMax
+		initial := 64 * 1024
+		if initial > maxToken {
+			initial = maxToken
 		}
+		scanner.Buffer(make([]byte, 0, initial), maxToken)
 
+		// overlap holds the most recent pieces exactly as they appear in the
+		// input (separator included when the piece ended in one), so it can
+		// be replayed at the start of the next chunk.
 		var currentChunk strings.Builder
-		var overlapLines []string
+		var overlap []string
+		overlapLen := 0
+		fresh := 0 // bytes in currentChunk that are not replayed overlap
 		globalOffset := 0
 		chunkIndex := 0
 
+		emit := func() bool {
+			chunk := Chunk{
+				Content: strings.TrimSuffix(currentChunk.String(), separator),
+				Offset:  globalOffset,
+				Length:  currentChunk.Len(),
+				Index:   chunkIndex,
+			}
+			select {
+			case chunkCh <- chunk:
+			case <-errCh:
+				return false
+			}
+			// Keep at most OverlapSize bytes of overlap, and always less
+			// than the chunk itself, so every chunk starts past the last.
+			limit := options.OverlapSize
+			if limit >= chunk.Length {
+				limit = chunk.Length - 1
+			}
+			for len(overlap) > 1 && overlapLen > limit {
+				overlapLen -= len(overlap[0])
+				overlap = overlap[1:]
+			}
+			if len(overlap) == 1 && overlapLen > limit {
+				overlap[0] = tailAtRuneBoundary(overlap[0], limit)
+				overlapLen = len(overlap[0])
+			}
+			globalOffset += chunk.Length - overlapLen
+			chunkIndex++
+			return true
+		}
+
 		for scanner.Scan() {
-			line := scanner.Text()
-			lineWithSep := line + options.Separator
-
-			// Check if adding this line would exceed chunk size
-			if currentChunk.Len() > 0 && currentChunk.Len()+len(lineWithSep) > options.ChunkSize {
-				// Emit current chunk
-				chunk := Chunk{
-					Content: strings.TrimSuffix(currentChunk.String(), options.Separator),
-					Offset:  globalOffset,
-					Length:  currentChunk.Len(),
-					Index:   chunkIndex,
-				}
-
-				select {
-				case chunkCh <- chunk:
-				case <-errCh:
-					return
-				}
-
-				// Start new chunk with overlap
-				currentChunk.Reset()
-				for _, overlapLine := range overlapLines {
-					currentChunk.WriteString(overlapLine)
-					currentChunk.WriteString(options.Separator)
-				}
-
-				globalOffset += chunk.Length - len(strings.Join(overlapLines, options.Separator))
-				chunkIndex++
+			// raw is the piece exactly as it appears in the input. A partial
+			// piece is a cut through a segment longer than chunkSize.
+			partial := lastPartial
+			raw := scanner.Text()
+			if !partial {
+				raw += separator
 			}
 
-			// Add line to current chunk
-			currentChunk.WriteString(lineWithSep)
+			// Emit the current chunk if this piece would push it past the
+			// size limit, unless it only holds overlap from the last chunk.
+			if fresh > 0 && currentChunk.Len()+len(raw) > chunkSize {
+				if !emit() {
+					return
+				}
+				currentChunk.Reset()
+				for _, o := range overlap {
+					currentChunk.WriteString(o)
+				}
+				fresh = 0
+			}
+
+			currentChunk.WriteString(raw)
+			fresh += len(raw)
 
 			// Maintain overlap buffer
-			overlapLines = append(overlapLines, line)
-			if len(overlapLines) > 10 { // Limit overlap buffer
-				overlapLines = overlapLines[1:]
+			overlap = append(overlap, raw)
+			overlapLen += len(raw)
+			if len(overlap) > 10 { // Limit overlap buffer
+				overlapLen -= len(overlap[0])
+				overlap = overlap[1:]
 			}
 		}
 
 		// Emit final chunk
-		if currentChunk.Len() > 0 {
+		if fresh > 0 {
 			chunk := Chunk{
-				Content: strings.TrimSuffix(currentChunk.String(), options.Separator),
+				Content: strings.TrimSuffix(currentChunk.String(), separator),
 				Offset:  globalOffset,
 				Length:  currentChunk.Len(),
 				Index:   chunkIndex,
@@ -225,20 +268,56 @@ func (c *SeparatorChunker) ChunkStream(reader io.Reader, options ChunkOptions) (
 	return chunkCh, errCh
 }
 
-func (c *SeparatorChunker) createSeparatorSplitter(separator string) bufio.SplitFunc {
+// tailAtRuneBoundary returns at most n trailing bytes of s without splitting
+// a UTF-8 sequence.
+func tailAtRuneBoundary(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n >= len(s) {
+		return s
+	}
+	start := len(s) - n
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
+// createSeparatorSplitter splits on separator. A segment longer than
+// maxPiece bytes is returned in maxPiece-sized pieces (cut on a UTF-8
+// boundary) with *partial set, so a single huge line such as minified JSON
+// is chunked instead of failing the scanner with "token too long".
+func (c *SeparatorChunker) createSeparatorSplitter(separator string, maxPiece int, partial *bool) bufio.SplitFunc {
+	sepBytes := []byte(separator)
 	return func(data []byte, atEOF bool) (advance int, token []byte, err error) {
 		if atEOF && len(data) == 0 {
 			return 0, nil, nil
 		}
 
-		// Find separator
-		sepBytes := []byte(separator)
-		if i := strings.Index(string(data), separator); i >= 0 {
-			return i + len(sepBytes), data[0:i], nil
+		i := bytes.Index(data, sepBytes)
+		if i >= 0 && i <= maxPiece {
+			*partial = false
+			return i + len(sepBytes), data[:i], nil
+		}
+
+		// No separator within maxPiece bytes: cut a piece once enough data
+		// is buffered to be sure, or at EOF if the rest is still too long.
+		if len(data) > maxPiece && (atEOF || i >= 0 || len(data) >= maxPiece+len(sepBytes)) {
+			n := maxPiece
+			for n > 0 && !utf8.RuneStart(data[n]) {
+				n--
+			}
+			if n == 0 {
+				n = maxPiece
+			}
+			*partial = true
+			return n, data[:n], nil
 		}
 
 		// If at EOF, return remaining data
 		if atEOF {
+			*partial = false
 			return len(data), data, nil
 		}
 
