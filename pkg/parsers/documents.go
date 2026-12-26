@@ -6,7 +6,11 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf16"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 // DocumentParser handles Microsoft Office document formats (DOCX, PPTX)
@@ -293,20 +297,116 @@ func (rp *RTFParser) Parse(content io.Reader) (string, error) {
 }
 
 // extractTextFromRTF performs basic RTF text extraction
-func (rp *RTFParser) extractTextFromRTF(rtf string) string {
-	// Remove RTF control words and groups
-	re := regexp.MustCompile(`\\[a-z]+[0-9]*[ ]?`)
-	text := re.ReplaceAllString(rtf, "")
+func (rp *RTFParser) extractTextFromRTF(s string) string {
+	type state struct {
+		skip bool
+		uc   int
+	}
+	cur, stack := state{uc: 1}, []state{}
+	var out strings.Builder
+	var hi rune
+	pending := 0
+	emit := func(r rune) {
+		if pending > 0 {
+			pending--
+		} else if !cur.skip {
+			out.WriteRune(r)
+		}
+	}
+	special := map[string]rune{"par": '\n', "line": '\n', "tab": '\t', "emdash": '—', "endash": '–',
+		"lquote": '‘', "rquote": '’', "ldblquote": '“', "rdblquote": '”', "bullet": '•'}
 
-	// Remove remaining control characters
-	re = regexp.MustCompile(`[{}\\]`)
-	text = re.ReplaceAllString(text, "")
-
-	// Clean up whitespace
-	text = regexp.MustCompile(`\s+`).ReplaceAllString(text, " ")
-	text = strings.TrimSpace(text)
-
-	return text
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '{':
+			stack, pending = append(stack, cur), 0
+		case '}':
+			if n := len(stack); n > 0 {
+				cur, stack = stack[n-1], stack[:n-1]
+			}
+			pending = 0
+		case '\r', '\n':
+		case '\\':
+			if i++; i >= len(s) {
+				break
+			}
+			j := i
+			for j < len(s) && (s[j]|0x20) >= 'a' && (s[j]|0x20) <= 'z' {
+				j++
+			}
+			if j == i { // control symbol
+				switch s[i] {
+				case '\'':
+					if i+2 < len(s) {
+						if b, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+							emit(charmap.Windows1252.DecodeByte(byte(b)))
+						}
+						i += 2
+					}
+				case '\\', '{', '}':
+					emit(rune(s[i]))
+				case '~':
+					emit(' ')
+				case '_':
+					emit('-')
+				case '*':
+					cur.skip = true
+				case '\r', '\n':
+					emit('\n')
+				}
+				continue
+			}
+			word, k := s[i:j], j
+			if k < len(s) && s[k] == '-' {
+				k++
+			}
+			for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+				k++
+			}
+			n, err := strconv.Atoi(s[j:k])
+			if k < len(s) && s[k] == ' ' {
+				k++
+			}
+			i = k - 1
+			switch word {
+			case "fonttbl", "colortbl", "stylesheet", "info", "pict":
+				cur.skip = true
+			case "uc":
+				if err == nil && n >= 0 {
+					cur.uc = n
+				}
+			case "u":
+				if err != nil {
+					break
+				}
+				pending = 0
+				if r := rune(uint16(n)); r >= 0xD800 && r < 0xDC00 {
+					hi = r
+				} else {
+					if hi != 0 {
+						r, hi = utf16.DecodeRune(hi, r), 0
+					}
+					emit(r)
+				}
+				pending = cur.uc
+			case "bin":
+				if err == nil && n > 0 {
+					i += min(n, len(s)-k)
+				}
+			default:
+				if r, ok := special[word]; ok {
+					emit(r)
+				}
+			}
+		default:
+			if pending > 0 {
+				pending--
+			} else if !cur.skip {
+				out.WriteByte(c)
+			}
+		}
+	}
+	return strings.TrimSpace(out.String())
 }
 
 // Supports checks if this parser can handle RTF files
