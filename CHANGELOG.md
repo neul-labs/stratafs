@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The extensions filter accepts extensions without a dot and in any case, so `extensions=go,md` from the docs finds files ([#50](https://github.com/neul-labs/stratafs/issues/50)).
 - The server listens on the configured API and MCP ports ([#13](https://github.com/neul-labs/stratafs/pull/13)).
 - Queue worker startup, and an ambiguous column error in hybrid search ([#2](https://github.com/neul-labs/stratafs/pull/2)).
+- Fixed RTF extraction leaking font/colour tables and mangling escapes; added fuzz tests for parsers and chunkers.
 
 ### Changed
 - Docs and README no longer present the GCS and Azure backends as working; they are marked planned and not implemented.
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - First tagged release: a local semantic filesystem that indexes files from local and remote sources into per-source SQLite databases with FTS5 and `sqlite-vec`, and answers natural-language queries with hybrid search.
 - Modular parsers and chunking, remote filesystems, an HTTP API and an MCP server.
 - Desktop UI, installers, and npm and PyPI packages.
+- Fuzz tests for the text, HTML, RTF and spreadsheet parsers and the chunkers.
 
 [Unreleased]: https://github.com/neul-labs/stratafs/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/neul-labs/stratafs/compare/v0.2.0...v0.2.1
