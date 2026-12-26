@@ -281,6 +281,28 @@ func TestSearchFiltersOverFetch(t *testing.T) {
 	}
 }
 
+// TestNextFilteredFetchClampsToCap checks that the candidate limit never grows past
+// maxFilteredFetch on a retry step, while a starting limit already above the cap is kept.
+func TestNextFilteredFetchClampsToCap(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fetch int
+		want  int
+	}{
+		{"doubles below cap", 256, 512},
+		{"clamps a step that would overshoot", 1280, maxFilteredFetch},
+		{"clamps when doubling exceeds cap", 1024, maxFilteredFetch},
+		{"stays at cap", maxFilteredFetch, maxFilteredFetch},
+		{"keeps a large starting limit unchanged", 4000, 4000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextFilteredFetch(tc.fetch); got != tc.want {
+				t.Errorf("nextFilteredFetch(%d) = %d, want %d", tc.fetch, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSearchFiltersExtensionForms(t *testing.T) {
 	testCases := []struct {
 		path       string

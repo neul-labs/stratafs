@@ -367,6 +367,19 @@ func normalizeExt(ext string) string {
 // maxFilteredFetch caps how far the candidate set grows when filters drop rows.
 const maxFilteredFetch = 2048
 
+// nextFilteredFetch returns the candidate limit for the next pass: double the current
+// limit, but never more than maxFilteredFetch. A limit already at or above the cap is returned unchanged.
+func nextFilteredFetch(fetch int) int {
+	if fetch >= maxFilteredFetch {
+		return fetch
+	}
+	next := fetch * 2
+	if next > maxFilteredFetch {
+		next = maxFilteredFetch
+	}
+	return next
+}
+
 // directoryMatches reports whether results under dirPath can satisfy the directory filter.
 func directoryMatches(dirPath string, filters *SearchFilters) bool {
 	if filters == nil || len(filters.Directories) == 0 {
@@ -620,7 +633,7 @@ func (e *Engine) searchHybridInDatabase(db *database.DB, req *SearchRequest, que
 			}
 			return results, int64(len(results)), nil
 		}
-		fetch *= 2
+		fetch = nextFilteredFetch(fetch)
 	}
 }
 
@@ -839,7 +852,7 @@ func (e *Engine) searchVectorInDatabase(db *database.DB, queryEmbedding []float3
 			}
 			return results, nil
 		}
-		fetch *= 2
+		fetch = nextFilteredFetch(fetch)
 	}
 }
 
