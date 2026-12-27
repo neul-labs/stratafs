@@ -2,6 +2,7 @@ package parsers
 
 import (
 	"archive/zip"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -338,8 +339,8 @@ func (rp *RTFParser) extractTextFromRTF(s string) string {
 				switch s[i] {
 				case '\'':
 					if i+2 < len(s) {
-						if b, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
-							emit(charmap.Windows1252.DecodeByte(byte(b)))
+						if b, err := hex.DecodeString(s[i+1 : i+3]); err == nil {
+							emit(charmap.Windows1252.DecodeByte(b[0]))
 						}
 						i += 2
 					}
@@ -376,11 +377,14 @@ func (rp *RTFParser) extractTextFromRTF(s string) string {
 					cur.uc = n
 				}
 			case "u":
-				if err != nil || cur.skip {
+				if n < 0 {
+					n += 0x10000
+				}
+				if err != nil || cur.skip || n < 0 || n > 0xFFFF {
 					break
 				}
 				pending = 0
-				if r := rune(uint16(n)); r >= 0xD800 && r < 0xDC00 {
+				if r := rune(n); r >= 0xD800 && r < 0xDC00 {
 					hi = r
 				} else {
 					if hi != 0 {
