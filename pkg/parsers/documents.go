@@ -376,7 +376,7 @@ func (rp *RTFParser) extractTextFromRTF(s string) string {
 					cur.uc = n
 				}
 			case "u":
-				if err != nil {
+				if err != nil || cur.skip {
 					break
 				}
 				pending = 0
@@ -384,7 +384,10 @@ func (rp *RTFParser) extractTextFromRTF(s string) string {
 					hi = r
 				} else {
 					if hi != 0 {
-						r, hi = utf16.DecodeRune(hi, r), 0
+						if r >= 0xDC00 && r <= 0xDFFF {
+							r = utf16.DecodeRune(hi, r)
+						}
+						hi = 0
 					}
 					emit(r)
 				}

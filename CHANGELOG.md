@@ -36,7 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - First tagged release: a local semantic filesystem that indexes files from local and remote sources into per-source SQLite databases with FTS5 and `sqlite-vec`, and answers natural-language queries with hybrid search.
 - Modular parsers and chunking, remote filesystems, an HTTP API and an MCP server.
 - Desktop UI, installers, and npm and PyPI packages.
-- Fuzz tests for the text, HTML, RTF and spreadsheet parsers and the chunkers.
 
 [Unreleased]: https://github.com/neul-labs/stratafs/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/neul-labs/stratafs/compare/v0.2.0...v0.2.1
