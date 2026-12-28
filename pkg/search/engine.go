@@ -11,6 +11,9 @@ import (
 	"github.com/neul-labs/stratafs/pkg/database"
 )
 
+// sqlite-vec v0.1.6 rejects vec0 nearest-neighbour queries with k above 4096.
+const maxVectorCandidates = 4096
+
 // Embedder supplies model information and query vectors for the search indexes.
 type Embedder interface {
 	GetDimension() int
@@ -92,20 +95,25 @@ func (e *Engine) Search(req *SearchRequest) (*SearchResponse, error) {
 	var total int64
 	var err error
 
+	// The mode returns ranked candidates, not an already-paginated slice.
+	// Fetch through the end of this page plus one to detect the next page.
+	// Leave the requested page size intact for the response and final slice.
+	candidates := *req
+	candidates.Limit = min(req.Offset, math.MaxInt-req.Limit-1) + req.Limit + 1
 	// Perform search based on mode
 	switch req.Mode {
 	case SearchModeFullText:
-		results, total, err = e.searchFullText(req)
+		results, total, err = e.searchFullText(&candidates)
 	case SearchModeVector:
-		results, total, err = e.searchVectorUnified(req)
+		results, total, err = e.searchVectorUnified(&candidates)
 	case SearchModeFaceted:
-		results, total, err = e.searchFaceted(req)
+		results, total, err = e.searchFaceted(&candidates)
 	case SearchModeWeighted:
-		results, total, err = e.searchWeightedUnified(req)
+		results, total, err = e.searchWeightedUnified(&candidates)
 	case SearchModeHybrid:
 		fallthrough
 	default:
-		results, total, err = e.searchHybridUnified(req)
+		results, total, err = e.searchHybridUnified(&candidates)
 	}
 
 	if err != nil {
@@ -171,7 +179,7 @@ func (e *Engine) searchFullText(req *SearchRequest) ([]SearchResult, int64, erro
 		}
 
 		// Search in this database
-		chunks, err := db.SearchChunks(req.Query, req.Limit*2) // Get more for better merging
+		chunks, err := db.SearchChunks(req.Query, min(req.Limit, math.MaxInt/2)*2) // Get more for better merging
 		if err != nil {
 			continue // Skip databases with errors
 		}
@@ -683,13 +691,13 @@ func (e *Engine) searchHybridInDatabase(db *database.DB, req *SearchRequest, que
 
 	// Execute unified hybrid query
 	rows, err := db.GetConn().Query(query,
-		weights.FullText, // fts_weight
-		req.Query,        // FTS query
-		req.Limit*2,      // FTS limit
-		weights.Vector,   // vector_weight
-		queryBytes,       // vector query
-		req.Limit*2,      // vector k parameter
-		req.Limit,        // final limit
+		weights.FullText,                // fts_weight
+		req.Query,                       // FTS query
+		min(req.Limit, math.MaxInt/2)*2, // FTS limit
+		weights.Vector,                  // vector_weight
+		queryBytes,                      // vector query
+		min(req.Limit, maxVectorCandidates/2)*2, // vector k parameter
+		req.Limit, // final limit
 	)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to execute hybrid query: %w", err)
@@ -819,7 +827,7 @@ func (e *Engine) searchVectorInDatabase(db *database.DB, queryEmbedding []float3
 	LIMIT ?
 	`
 
-	rows, err := db.GetConn().Query(query, queryBytes, req.Limit, req.Limit)
+	rows, err := db.GetConn().Query(query, queryBytes, min(req.Limit, maxVectorCandidates), req.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute vector query: %w", err)
 	}

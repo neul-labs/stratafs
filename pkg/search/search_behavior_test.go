@@ -2,6 +2,7 @@ package search
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -250,65 +251,86 @@ func TestFullTextSearchFilters(t *testing.T) {
 	}
 }
 
+// A fixed query vector keeps pagination tests independent of model downloads.
+type paginationEmbedder struct{}
+
+func (paginationEmbedder) GetDimension() int               { return 2 }
+func (paginationEmbedder) GetModelName() string            { return "pagination-test" }
+func (paginationEmbedder) Embed(string) ([]float32, error) { return []float32{1, 0}, nil }
+
 func TestSearchPagination(t *testing.T) {
-	engine, db, embedder := setupSearchTestEngine(t)
-	defer cleanup(engine, db, embedder)
-
-	// Create multiple test documents
-	for i := 0; i < 20; i++ {
-		file, err := db.UpsertFile(
-			filepath.Join("/test/dir", "doc"+string(rune(i+65))+".go"),
-			"checksum", 1000)
-		if err != nil {
-			t.Fatalf("Failed to create test file %d: %v", i, err)
-		}
-
-		content := "golang programming test document"
-		embedding, err := embedder.Embed(content)
-		if err != nil {
-			t.Fatalf("Failed to generate embedding for doc %d: %v", i, err)
-		}
-
-		_, err = db.UpsertChunk(file.ID, content, embedding, 0, len(content))
-		if err != nil {
-			t.Fatalf("Failed to insert chunk for doc %d: %v", i, err)
-		}
-	}
-
-	// Test pagination
-	req := &SearchRequest{
-		Query:  "golang",
-		Mode:   SearchModeFullText,
-		Limit:  5,
-		Offset: 0,
-	}
-
-	// First page
-	response1, err := engine.Search(req)
+	db, err := database.NewDB(filepath.Join(t.TempDir(), "index.db"))
 	if err != nil {
-		t.Fatalf("First page search failed: %v", err)
+		t.Fatal(err)
 	}
-
-	if len(response1.Results) > 5 {
-		t.Errorf("First page: expected at most 5 results, got %d", len(response1.Results))
-	}
-
-	// Second page
-	req.Offset = 5
-	response2, err := engine.Search(req)
+	t.Cleanup(func() { db.Close() })
+	const source = "/test/dir"
+	engine, err := NewEngine(map[string]*database.DB{source: db}, paginationEmbedder{})
 	if err != nil {
-		t.Fatalf("Second page search failed: %v", err)
+		t.Fatal(err)
 	}
-
-	if len(response2.Results) > 5 {
-		t.Errorf("Second page: expected at most 5 results, got %d", len(response2.Results))
+	t.Cleanup(func() { engine.Close() })
+	for i := 0; i < 25; i++ {
+		file, err := db.UpsertFile(fmt.Sprintf("%s/%02d.go", source, i), "checksum", int64(100+i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const content = "golang programming test document"
+		vector := []float32{1, float32(i)}
+		chunk, err := db.UpsertChunk(file.ID, content, vector, 0, len(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.AddToVectorIndex(source, chunk.ID, vector); err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	// Verify total count is consistent
-	if response1.Total != response2.Total {
-		t.Errorf("Total count inconsistent: page1=%d, page2=%d",
-			response1.Total, response2.Total)
+	for _, mode := range []SearchMode{SearchModeFullText, SearchModeHybrid, SearchModeVector, SearchModeWeighted} {
+		t.Run(string(mode), func(t *testing.T) {
+			if !engine.ftsAvailable[source] && (mode == SearchModeHybrid || mode == SearchModeWeighted) {
+				t.Skip("hybrid SQL requires the fts5 build tag")
+			}
+			seen := map[int64]bool{}
+			for page, want := range []int{10, 10, 5, 0} {
+				req := &SearchRequest{Mode: mode, Query: "golang", Limit: 10, Offset: page * 10}
+				r, err := engine.Search(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(r.Results) != want || r.HasMore != (page < 2) || r.Limit != 10 || r.Offset != page*10 {
+					t.Fatalf("page %d: got %d rows, hasMore=%v, limit=%d, offset=%d", page, len(r.Results), r.HasMore, r.Limit, r.Offset)
+				}
+				for _, hit := range r.Results {
+					if seen[hit.ID] {
+						t.Fatalf("result %d reappeared on page %d", hit.ID, page)
+					}
+					seen[hit.ID] = true
+				}
+			}
+			r, err := engine.Search(&SearchRequest{Mode: mode, Query: "golang", Offset: math.MaxInt, Limit: 101})
+			if err != nil || len(r.Results) != 0 || r.Limit != 100 || r.HasMore {
+				t.Fatalf("out-of-range page: response=%+v, err=%v", r, err)
+			}
+		})
 	}
+	t.Run("filtered fulltext page", func(t *testing.T) {
+		maxSize := int64(119) // 20 of the 25 documents match.
+		r, err := engine.Search(&SearchRequest{
+			Mode: SearchModeFullText, Query: "golang", Limit: 7, Offset: 16,
+			Filters: &SearchFilters{MaxSize: &maxSize},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Total != 20 || len(r.Results) != 4 || r.HasMore {
+			t.Fatalf("got total=%d, rows=%d, hasMore=%v", r.Total, len(r.Results), r.HasMore)
+		}
+		for _, hit := range r.Results {
+			if hit.Metadata == nil || hit.Metadata.Size > maxSize {
+				t.Fatalf("unexpected metadata for filtered hit %d: %+v", hit.ID, hit.Metadata)
+			}
+		}
+	})
 }
 
 func TestSearchSorting(t *testing.T) {
