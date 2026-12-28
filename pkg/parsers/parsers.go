@@ -5,6 +5,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Parser interface defines the contract for file parsers
@@ -81,29 +82,66 @@ func (hp *HTMLParser) Supports(extension string) bool {
 	return extension == ".html" || extension == ".htm"
 }
 
-// isTextContent checks if content appears to be text (not binary)
+// isTextContent checks if content appears to be text (not binary).
+//
+// It samples at most the first 8 KiB. Valid UTF-8, including non-ASCII
+// text such as Japanese, Greek, or accented Latin, is accepted when
+// control runes make up no more than 10% of the sample. Content that
+// is not valid UTF-8 falls back to a Latin-1 byte check with the same
+// 10% limit on control bytes, so legacy single-byte text is still
+// accepted. Any NUL byte in the sample marks the content as binary.
 func isTextContent(data []byte) bool {
 	if len(data) == 0 {
 		return true
 	}
 
-	// Check for null bytes (common in binary files)
-	for _, b := range data {
+	sample := data
+	if len(sample) > 8192 {
+		sample = sample[:8192]
+	}
+
+	for _, b := range sample {
 		if b == 0 {
 			return false
 		}
 	}
 
-	// Check the ratio of printable characters
-	printable := 0
-	for _, b := range data {
-		if b >= 32 && b <= 126 || b == '\n' || b == '\r' || b == '\t' {
-			printable++
+	utf8Sample := sample
+	if !utf8.Valid(utf8Sample) && len(data) > len(sample) {
+		// The sample may end in the middle of a multi-byte rune.
+		for i := 1; i <= 3 && i < len(sample); i++ {
+			if utf8.Valid(sample[:len(sample)-i]) {
+				utf8Sample = sample[:len(sample)-i]
+				break
+			}
 		}
 	}
 
-	ratio := float64(printable) / float64(len(data))
-	return ratio > 0.95 // 95% of characters should be printable
+	if utf8.Valid(utf8Sample) {
+		runes := 0
+		control := 0
+		for _, r := range string(utf8Sample) {
+			runes++
+			if isControlRune(r) {
+				control++
+			}
+		}
+		return control*10 <= runes
+	}
+
+	// Latin-1 fallback: bytes from 0xA0 up are printable characters,
+	// while C0/C1 controls and DEL count against the limit.
+	control := 0
+	for _, b := range sample {
+		if (b < 0x20 && b != '\n' && b != '\r' && b != '\t') || b == 0x7f || (b >= 0x80 && b <= 0x9f) {
+			control++
+		}
+	}
+	return control*10 <= len(sample)
+}
+
+func isControlRune(r rune) bool {
+	return (r < 0x20 && r != '\n' && r != '\r' && r != '\t') || r == 0x7f || (r >= 0x80 && r <= 0x9f)
 }
 
 // GetParser returns the appropriate parser for a given file (deprecated - use registry)
