@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/neul-labs/stratafs/pkg/config"
 	"github.com/neul-labs/stratafs/pkg/database"
@@ -19,6 +21,12 @@ var searchCmd = &cobra.Command{
 	Long:  `Performs a hybrid search across all indexed files.`,
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		modeFlag, _ := cmd.Flags().GetString("mode")
+		mode, err := parseSearchMode(modeFlag)
+		if err != nil {
+			return err
+		}
+
 		if configDir != "" {
 			if err := os.Setenv("STRATAFS_GLOBAL_DIR", configDir); err != nil {
 				return fmt.Errorf("failed to set config directory: %w", err)
@@ -59,15 +67,6 @@ var searchCmd = &cobra.Command{
 			return fmt.Errorf("failed to initialize search engine: %w", err)
 		}
 
-		mode := search.SearchModeHybrid
-		modeFlag, _ := cmd.Flags().GetString("mode")
-		switch modeFlag {
-		case "fulltext":
-			mode = search.SearchModeFullText
-		case "vector":
-			mode = search.SearchModeVector
-		}
-
 		limit, _ := cmd.Flags().GetInt("limit")
 		includeContent, _ := cmd.Flags().GetBool("content")
 
@@ -106,8 +105,33 @@ var searchCmd = &cobra.Command{
 	},
 }
 
+// searchModes lists the values --mode accepts.
+var searchModes = []search.SearchMode{
+	search.SearchModeHybrid,
+	search.SearchModeFullText,
+	search.SearchModeVector,
+	search.SearchModeFaceted,
+	search.SearchModeWeighted,
+}
+
+func searchModeNames() string {
+	names := make([]string, len(searchModes))
+	for i, mode := range searchModes {
+		names[i] = string(mode)
+	}
+	return strings.Join(names, ", ")
+}
+
+func parseSearchMode(value string) (search.SearchMode, error) {
+	mode := search.SearchMode(value)
+	if !slices.Contains(searchModes, mode) {
+		return "", fmt.Errorf("invalid mode %q (valid: %s)", value, searchModeNames())
+	}
+	return mode, nil
+}
+
 func init() {
-	searchCmd.Flags().StringP("mode", "m", "hybrid", "Search mode: hybrid, fulltext, vector")
+	searchCmd.Flags().StringP("mode", "m", "hybrid", "Search mode: "+searchModeNames())
 	searchCmd.Flags().IntP("limit", "n", 10, "Maximum number of results")
 	searchCmd.Flags().BoolP("content", "c", false, "Include full content in results")
 	searchCmd.Flags().Bool("json", false, "Output results as JSON")
