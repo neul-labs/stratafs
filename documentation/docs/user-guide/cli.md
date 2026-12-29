@@ -45,7 +45,7 @@ Configuration helpers.
 
 ### `stratafs config init`
 
-Create the default configuration file and supporting directories under `~/.stratafs/` (or the path given by `--config-dir`).
+Create the default configuration file and supporting directories under `~/.stratafs/` (or the path given by `--config-dir`). If `config.json` already exists, init leaves it untouched and returns an error; pass `--force` to overwrite it with the defaults.
 
 ## `stratafs fs`
 
