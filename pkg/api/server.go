@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -115,8 +116,17 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// maxSearchBodyBytes caps the size of a JSON search request body.
+const maxSearchBodyBytes = 1 << 20
+
 // handleUnifiedSearch performs unified search with multiple modes and comprehensive filtering
 func (s *Server) handleUnifiedSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
 	if s.searchEngine == nil {
 		http.Error(w, "Search engine not available", http.StatusServiceUnavailable)
 		return
@@ -125,9 +135,15 @@ func (s *Server) handleUnifiedSearch(w http.ResponseWriter, r *http.Request) {
 	// Parse search request
 	var req search.SearchRequest
 
-	if r.Method == "POST" {
+	if r.Method == http.MethodPost {
 		// Parse JSON body for complex requests
+		r.Body = http.MaxBytesReader(w, r.Body, maxSearchBodyBytes)
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, fmt.Sprintf("Invalid JSON: %v", err), http.StatusBadRequest)
 			return
 		}
@@ -181,6 +197,12 @@ func (s *Server) handleQueueStats(w http.ResponseWriter, r *http.Request) {
 
 // handleDocument handles document retrieval requests
 func (s *Server) handleDocument(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
 	if s.searchEngine == nil {
 		http.Error(w, "Search engine not available", http.StatusServiceUnavailable)
 		return

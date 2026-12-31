@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `/search` (API and MCP REST) rejects request bodies over 1 MiB with `413`, and `/search` and `/documents/` return `405` with an `Allow` header for other methods ([#74](https://github.com/neul-labs/stratafs/issues/74)).
+
 ### Added
 - Indexed files are exposed to native MCP clients as tools and resources over stdio and HTTP; the daemon owns the index so MCP clients share current search results ([#27](https://github.com/neul-labs/stratafs/pull/27)).
 
