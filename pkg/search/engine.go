@@ -669,7 +669,7 @@ func (e *Engine) queryHybridCandidates(db *database.DB, req *SearchRequest, quer
 		ORDER BY fts.rank
 		LIMIT ?
 	),
-	vector_results AS (
+	vector_results AS MATERIALIZED (
 		-- Vector similarity search results
 		SELECT
 			vc.rowid as chunk_id,
