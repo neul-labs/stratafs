@@ -54,11 +54,14 @@ func (c *SimpleChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<-c
 			// Process complete chunks
 			for len(buffer) >= options.ChunkSize {
 				chunkSize := options.ChunkSize
-				if chunkSize > len(buffer) {
-					chunkSize = len(buffer)
-				}
-				for chunkSize > 1 && chunkSize < len(buffer) && !utf8.RuneStart(buffer[chunkSize]) {
+				for chunkSize > 0 && !runeBoundaryAt(buffer, chunkSize) {
 					chunkSize--
+				}
+				if chunkSize == 0 {
+					if !utf8.FullRune(buffer) {
+						break
+					}
+					_, chunkSize = utf8.DecodeRune(buffer)
 				}
 
 				chunk := Chunk{
@@ -75,9 +78,16 @@ func (c *SimpleChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<-c
 				}
 
 				// Move buffer with overlap, starting the next chunk on a rune boundary
-				moveSize := chunkSize - clampOverlap(options.OverlapSize, chunkSize)
-				for moveSize > 1 && moveSize < len(buffer) && !utf8.RuneStart(buffer[moveSize]) {
+				overlap := clampOverlap(options.OverlapSize, chunkSize)
+				moveSize := chunkSize - overlap
+				for moveSize > 0 && !runeBoundaryAt(buffer, moveSize) {
 					moveSize--
+				}
+				if moveSize == 0 {
+					moveSize = chunkSize - overlap
+					for moveSize < chunkSize && !runeBoundaryAt(buffer, moveSize) {
+						moveSize++
+					}
 				}
 				copy(buffer, buffer[moveSize:])
 				buffer = buffer[:len(buffer)-moveSize]
@@ -105,6 +115,18 @@ func (c *SimpleChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<-c
 	}()
 
 	return chunkCh, errCh
+}
+
+// runeBoundaryAt reports whether i is a rune boundary in b, given that b starts
+// on one. An index at len(b) requires b to end on a complete rune.
+func runeBoundaryAt(b []byte, i int) bool {
+	if i <= 0 {
+		return true
+	}
+	if i < len(b) {
+		return utf8.RuneStart(b[i])
+	}
+	return utf8.Valid(b)
 }
 
 // clampOverlap returns an overlap that is always smaller than chunkSize, so that
