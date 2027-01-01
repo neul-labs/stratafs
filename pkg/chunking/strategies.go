@@ -5,6 +5,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // SimpleChunker implements basic fixed-size chunking with overlap
@@ -56,6 +57,9 @@ func (c *SimpleChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<-c
 				if chunkSize > len(buffer) {
 					chunkSize = len(buffer)
 				}
+				for chunkSize > 1 && chunkSize < len(buffer) && !utf8.RuneStart(buffer[chunkSize]) {
+					chunkSize--
+				}
 
 				chunk := Chunk{
 					Content: string(buffer[:chunkSize]),
@@ -70,8 +74,11 @@ func (c *SimpleChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<-c
 					return
 				}
 
-				// Move buffer with overlap
+				// Move buffer with overlap, starting the next chunk on a rune boundary
 				moveSize := chunkSize - clampOverlap(options.OverlapSize, chunkSize)
+				for moveSize > 1 && moveSize < len(buffer) && !utf8.RuneStart(buffer[moveSize]) {
+					moveSize--
+				}
 				copy(buffer, buffer[moveSize:])
 				buffer = buffer[:len(buffer)-moveSize]
 				globalOffset += moveSize

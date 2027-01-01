@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSimpleChunkerOverlapSize(t *testing.T) {
@@ -85,6 +86,70 @@ func TestSimpleChunkerDefaultsChunkSize(t *testing.T) {
 			}
 			if len(chunks) != 1 || chunks[0].Content != "abc" || chunks[0].Offset != 0 {
 				t.Fatalf("expected one chunk \"abc\" at 0, got %v", chunks)
+			}
+		})
+	}
+}
+
+func TestSimpleChunkerUTF8Boundaries(t *testing.T) {
+	tests := []struct {
+		name        string
+		text        string
+		chunkSize   int
+		overlapSize int
+	}{
+		{name: "two-byte runes", text: strings.Repeat("é", 1000), chunkSize: 7, overlapSize: 2},
+		{name: "three-byte runes", text: strings.Repeat("日本", 1000), chunkSize: 7, overlapSize: 2},
+		{name: "mixed rune widths", text: strings.Repeat("aé日🙂", 500), chunkSize: 13, overlapSize: 5},
+		{name: "input equal to chunk size", text: "日本", chunkSize: 6, overlapSize: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chunkCh, _ := (&SimpleChunker{}).ChunkStream(strings.NewReader(tt.text), ChunkOptions{
+				ChunkSize:   tt.chunkSize,
+				OverlapSize: tt.overlapSize,
+			})
+			timeout := time.After(5 * time.Second)
+
+			var chunks []Chunk
+			for open := true; open; {
+				select {
+				case chunk, ok := <-chunkCh:
+					if open = ok; !ok {
+						break
+					}
+					chunks = append(chunks, chunk)
+				case <-timeout:
+					t.Fatal("chunker did not finish")
+				}
+			}
+
+			if len(chunks) == 0 {
+				t.Fatal("expected chunks, got none")
+			}
+			var rebuilt strings.Builder
+			for i, chunk := range chunks {
+				if !utf8.ValidString(chunk.Content) {
+					t.Fatalf("chunk %d at offset %d is not valid UTF-8: %q", i, chunk.Offset, chunk.Content)
+				}
+				if chunk.Offset < 0 || chunk.Length != len(chunk.Content) || chunk.Offset+chunk.Length > len(tt.text) || tt.text[chunk.Offset:chunk.Offset+chunk.Length] != chunk.Content {
+					t.Fatalf("chunk %d does not match input at offset %d length %d", i, chunk.Offset, chunk.Length)
+				}
+				nonOverlap := chunk.Length
+				if i+1 < len(chunks) {
+					nonOverlap = chunks[i+1].Offset - chunk.Offset
+					if nonOverlap <= 0 {
+						t.Fatalf("chunk %d does not advance: next offset %d, current offset %d", i, chunks[i+1].Offset, chunk.Offset)
+					}
+					if chunks[i+1].Offset >= chunk.Offset+chunk.Length {
+						t.Fatalf("chunk %d has no overlap with next chunk", i)
+					}
+				}
+				rebuilt.WriteString(chunk.Content[:nonOverlap])
+			}
+			if rebuilt.String() != tt.text {
+				t.Fatalf("non-overlapping parts do not reproduce input: got %d bytes, want %d", rebuilt.Len(), len(tt.text))
 			}
 		})
 	}

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sentence chunks preserve their original ending punctuation ([#54](https://github.com/neul-labs/stratafs/issues/54)).
 - The extensions filter accepts extensions without a dot and in any case, so `extensions=go,md` from the docs finds files ([#50](https://github.com/neul-labs/stratafs/issues/50)).
 - The simple chunker no longer repeats the same chunk forever when `overlap_size` is not smaller than `chunk_size` ([#52](https://github.com/neul-labs/stratafs/issues/52)).
+- The simple chunker no longer splits multi-byte UTF-8 characters across chunk or overlap boundaries ([#53](https://github.com/neul-labs/stratafs/issues/53)).
 - Failed embeddings no longer leave a blocked chunk producer holding the parsed file in memory ([#75](https://github.com/neul-labs/stratafs/issues/75)).
 - The server listens on the configured API and MCP ports ([#13](https://github.com/neul-labs/stratafs/pull/13)).
 - `stratafs search --json` prints only the JSON document, so it can be piped into `jq` ([#61](https://github.com/neul-labs/stratafs/issues/61)).
