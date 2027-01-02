@@ -26,7 +26,14 @@ type searchInput struct {
 }
 
 type documentInput struct {
-	Path string `json:"path" jsonschema:"Indexed document path returned by search"`
+	Path          string `json:"path" jsonschema:"Indexed document path returned by search"`
+	IncludeChunks bool   `json:"include_chunks,omitempty" jsonschema:"Include individual indexed chunks (default false)"`
+	MaxChars      int    `json:"max_chars,omitempty" jsonschema:"Maximum Unicode characters in file.content (default 20000)"`
+}
+
+type documentOutput struct {
+	*search.DocumentResponse
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 func newNativeServer() *mcp.Server {
@@ -74,8 +81,28 @@ func (service *ModelContextProtocol) nativeServer() *mcp.Server {
 			if in.Path == "" {
 				return nil, nil, fmt.Errorf("path is required")
 			}
+			// GetDocument assembles file.content from the loaded chunks.
 			result, err := service.searchEngine.GetDocument(&search.DocumentRequest{FilePath: in.Path, IncludeChunks: true, IncludeMetadata: true})
-			return nil, result, err
+			if err != nil {
+				return nil, nil, err
+			}
+			if !in.IncludeChunks {
+				result.Chunks = nil
+			}
+			output := documentOutput{DocumentResponse: result}
+			remaining := in.MaxChars
+			if remaining <= 0 {
+				remaining = 20000
+			}
+			for offset := range result.File.Content {
+				if remaining == 0 {
+					result.File.Content = result.File.Content[:offset]
+					output.Truncated = true
+					break
+				}
+				remaining--
+			}
+			return nil, output, nil
 		})
 	return server
 }

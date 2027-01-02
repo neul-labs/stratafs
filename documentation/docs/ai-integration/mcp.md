@@ -40,7 +40,9 @@ In `.vscode/mcp.json`:
 | --- | --- | --- |
 | `list_sources` | None | Source paths and MCP resource URIs. |
 | `search` | Required `query`; optional `mode`, `limit`, and exact `source` path from `list_sources`. | Ranked matches from the index. The default mode is `hybrid`; use `fulltext` for keyword searches. |
-| `get_document` | Indexed `path` returned by search. | The document, indexed content, chunks and metadata. |
+| `get_document` | Required `path` from search. Optional `max_chars` and `include_chunks`. | Indexed text in `file.content` and document metadata. |
+
+`get_document` returns up to 20,000 Unicode code points in `file.content` by default. Set `max_chars` to a positive integer to choose a smaller or larger limit. Zero and negative values use the default. A top-level `"truncated": true` appears only when the indexed text exceeds the limit. Set `include_chunks` to `true` to also receive the individual indexed chunks in `chunks`. The character limit applies only to `file.content`.
 
 Use `resources/list` to discover a source, then `resources/read` with its returned URI to retrieve its index statistics. To check the stdio connection interactively, run `npx @modelcontextprotocol/inspector stratafs mcp` with the daemon running.
 

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Indexed files are exposed to native MCP clients as tools and resources over stdio and HTTP; the daemon owns the index so MCP clients share current search results ([#27](https://github.com/neul-labs/stratafs/pull/27)).
 
 ### Fixed
+- Native MCP `get_document` now limits `file.content` to 20,000 Unicode characters by default, accepts a `max_chars` override, flags clipped text with `truncated`, and returns chunks only when `include_chunks` is enabled ([#72](https://github.com/neul-labs/stratafs/issues/72)).
 - Separator, sentence and token chunks report byte ranges in the original source, including whitespace between parts ([#8](https://github.com/neul-labs/stratafs/issues/8)).
 - Faceted search counts matching files once across indexed sources, correcting total results and pagination ([#55](https://github.com/neul-labs/stratafs/issues/55)).
 - HTML indexing decodes entities and excludes comments and hidden script, style, and noscript content ([#67](https://github.com/neul-labs/stratafs/issues/67)).

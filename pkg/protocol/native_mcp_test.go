@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -121,6 +122,106 @@ func exerciseTools(t *testing.T, transport mcp.Transport) {
 	missing, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_document", Arguments: map[string]any{"path": "/work/missing.txt"}})
 	if err != nil || !missing.IsError {
 		t.Fatalf("missing document: %+v, %v", missing, err)
+	}
+}
+
+func TestNativeMCPGetDocument(t *testing.T) {
+	service := indexedFixture(t)
+	const shortPath = "/work/example.txt"
+	const longPath = "/work/long.txt"
+	const shortContent = "shared search term"
+	prefix := strings.Repeat("界", 19999)
+	const tail = "🌱!"
+	db := service.databases["/work"]
+	file, err := db.UpsertFile(longPath, "checksum", int64(len(prefix)+len(tail)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpsertChunk(file.ID, prefix, nil, 0, len(prefix)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpsertChunk(file.ID, tail, nil, len(prefix), len(tail)); err != nil {
+		t.Fatal(err)
+	}
+
+	client, server := mcp.NewInMemoryTransports()
+	conn, err := service.nativeServer().Connect(t.Context(), server, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), client, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	for _, tc := range []struct {
+		name          string
+		args          map[string]any
+		wantContent   string
+		wantTruncated bool
+		wantChunks    bool
+	}{
+		{"default full content", map[string]any{"path": shortPath}, shortContent, false, false},
+		{"default character cap", map[string]any{"path": longPath}, prefix + "🌱", true, false},
+		{"custom character cap", map[string]any{"path": longPath, "max_chars": 3}, "界界界", true, false},
+		{"include chunks", map[string]any{"path": shortPath, "include_chunks": true}, shortContent, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_document", Arguments: tc.args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Content) != 1 {
+				t.Fatalf("get_document returned %d content items, want 1", len(result.Content))
+			}
+			text, ok := result.Content[0].(*mcp.TextContent)
+			if !ok {
+				t.Fatalf("get_document returned %T, want text", result.Content[0])
+			}
+			if result.IsError {
+				t.Fatalf("get_document: %s", text.Text)
+			}
+			var doc struct {
+				File      *search.FileDocument `json:"file"`
+				Chunks    json.RawMessage      `json:"chunks"`
+				Metadata  *search.FileMetadata `json:"metadata"`
+				Truncated json.RawMessage      `json:"truncated"`
+			}
+			if err := json.Unmarshal([]byte(text.Text), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if doc.File == nil || doc.File.Path != tc.args["path"] {
+				t.Fatalf("missing or incorrect file for %q", tc.args["path"])
+			}
+			if doc.File.Content != tc.wantContent {
+				t.Errorf("file.content differs: got %.24q (%d bytes), want %.24q (%d bytes)", doc.File.Content, len(doc.File.Content), tc.wantContent, len(tc.wantContent))
+			}
+			if doc.Metadata == nil {
+				t.Error("missing document metadata")
+			}
+			if tc.wantTruncated {
+				if string(doc.Truncated) != "true" {
+					t.Errorf("truncated = %q, want true", doc.Truncated)
+				}
+			} else if doc.Truncated != nil {
+				t.Errorf("unexpected truncated field for complete content: %s", doc.Truncated)
+			}
+			if !tc.wantChunks {
+				if doc.Chunks != nil {
+					t.Error("get_document included chunks by default")
+				}
+				return
+			}
+			var chunks []search.ChunkDocument
+			if err := json.Unmarshal(doc.Chunks, &chunks); err != nil {
+				t.Fatal(err)
+			}
+			if len(chunks) != 1 || chunks[0].Content != shortContent {
+				t.Errorf("unexpected chunks: %+v", chunks)
+			}
+		})
 	}
 }
 
