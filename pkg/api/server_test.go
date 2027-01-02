@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/neul-labs/stratafs/pkg/config"
 	"github.com/neul-labs/stratafs/pkg/database"
+	"github.com/neul-labs/stratafs/pkg/search"
 )
 
 // freePort asks the kernel for a port that is free right now.
@@ -75,4 +77,50 @@ func TestServerStartReportsPortInUse(t *testing.T) {
 		srv.Stop()
 		t.Fatalf("Start succeeded on a port that is already in use")
 	}
+}
+
+func TestSearchRejectsOversizedBodyAndUnsupportedMethods(t *testing.T) {
+	s := &Server{searchEngine: &search.Engine{}}
+
+	t.Run("oversized POST body returns 413", func(t *testing.T) {
+		// An unterminated JSON string of 2 MiB: without a size limit the
+		// decoder reads it all and fails with a syntax error (400).
+		body := `{"query":"` + strings.Repeat("a", 2<<20)
+		req := httptest.NewRequest(http.MethodPost, "/search", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+
+		s.handleUnifiedSearch(rec, req)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("POST /search with 2 MiB body: status = %d, want 413", rec.Code)
+		}
+	})
+
+	t.Run("DELETE /search returns 405 with Allow", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/search?q=test", nil)
+		rec := httptest.NewRecorder()
+
+		(&Server{}).handleUnifiedSearch(rec, req)
+
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("DELETE /search: status = %d, want 405", rec.Code)
+		}
+		if got := rec.Header().Get("Allow"); got != "GET, POST" {
+			t.Fatalf("DELETE /search: Allow = %q, want %q", got, "GET, POST")
+		}
+	})
+
+	t.Run("DELETE /documents/ returns 405 with Allow", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodDelete, "/documents/abc", nil)
+		rec := httptest.NewRecorder()
+
+		(&Server{searchEngine: &search.Engine{}}).handleDocument(rec, req)
+
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("DELETE /documents/: status = %d, want 405", rec.Code)
+		}
+		if got := rec.Header().Get("Allow"); got != "GET" {
+			t.Fatalf("DELETE /documents/: Allow = %q, want %q", got, "GET")
+		}
+	})
 }

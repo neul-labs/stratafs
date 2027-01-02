@@ -3,6 +3,7 @@ package protocol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -212,8 +213,17 @@ type SearchResult struct {
 	Score   float64 `json:"score"`
 }
 
+// maxSearchBodyBytes caps the size of a JSON search request body.
+const maxSearchBodyBytes = 1 << 20
+
 // handleUnifiedSearch handles unified search requests via MCP (replacing both basic and hybrid search)
 func (mcp *ModelContextProtocol) handleUnifiedSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
 	if mcp.searchEngine == nil {
 		// Fallback to basic search if search engine not available
 		mcp.handleSearch(w, r)
@@ -222,8 +232,14 @@ func (mcp *ModelContextProtocol) handleUnifiedSearch(w http.ResponseWriter, r *h
 
 	// Parse search request
 	var req search.SearchRequest
-	if r.Method == "POST" {
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, maxSearchBodyBytes)
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, fmt.Sprintf("Invalid JSON: %v", err), http.StatusBadRequest)
 			return
 		}
