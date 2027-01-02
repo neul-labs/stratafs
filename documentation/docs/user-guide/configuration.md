@@ -120,8 +120,8 @@ Each source has its own `filters` block.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `include_patterns` | `["*"]` | Glob whitelist applied first. |
-| `exclude_patterns` | `[".git/**", "node_modules/**"]` | Glob blacklist applied after include. |
+| `include_patterns` | `["*"]` | Glob whitelist applied first. Patterns with `/` are relative to the source root; `**` matches any depth. |
+| `exclude_patterns` | `[".git/**", "node_modules/**"]` | Glob blacklist applied after include, with the same rules. |
 | `max_file_size` | `104857600` (100 MiB) | Skip files larger than this. |
 | `ignore_hidden` | `true` | Skip dotfiles and dot-directories. |
 

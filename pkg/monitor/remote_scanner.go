@@ -208,7 +208,7 @@ func (rs *RemoteScanner) shouldProcessFile(source config.StorageSource, path str
 	if len(source.Filters.IncludePatterns) > 0 {
 		matched := false
 		for _, pattern := range source.Filters.IncludePatterns {
-			if matches, _ := filepath.Match(pattern, filepath.Base(path)); matches {
+			if matchGlob(pattern, path) {
 				matched = true
 				break
 			}
@@ -220,12 +220,50 @@ func (rs *RemoteScanner) shouldProcessFile(source config.StorageSource, path str
 
 	// Check exclude patterns
 	for _, pattern := range source.Filters.ExcludePatterns {
-		if matches, _ := filepath.Match(pattern, path); matches {
+		if matchGlob(pattern, path) {
 			return false
 		}
 	}
 
 	return true
+}
+
+// matchGlob reports whether filePath, relative to the source root and separated by
+// "/", matches pattern. "**" stands for any number of path segments, and at the end
+// of a pattern for everything below it. A pattern without "/" is matched against
+// the file name alone. An invalid pattern matches nothing.
+func matchGlob(pattern, filePath string) bool {
+	filePath = strings.TrimPrefix(filePath, "/")
+	if !strings.Contains(pattern, "/") {
+		matched, err := path.Match(pattern, path.Base(filePath))
+		return err == nil && matched
+	}
+	return matchSegments(strings.Split(strings.TrimPrefix(pattern, "/"), "/"), strings.Split(filePath, "/"))
+}
+
+// matchSegments matches path segments against pattern segments one by one.
+func matchSegments(pattern, segments []string) bool {
+	for len(pattern) > 0 {
+		if pattern[0] == "**" {
+			if len(pattern) == 1 {
+				return len(segments) > 0
+			}
+			for skip := 0; skip <= len(segments); skip++ {
+				if matchSegments(pattern[1:], segments[skip:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(segments) == 0 {
+			return false
+		}
+		if matched, err := path.Match(pattern[0], segments[0]); err != nil || !matched {
+			return false
+		}
+		pattern, segments = pattern[1:], segments[1:]
+	}
+	return len(segments) == 0
 }
 
 // hasFileChanged checks if a file has changed since the last scan

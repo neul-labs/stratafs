@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The server listens on the configured API and MCP ports ([#13](https://github.com/neul-labs/stratafs/pull/13)).
 - `stratafs search --json` prints only the JSON document, so it can be piped into `jq` ([#61](https://github.com/neul-labs/stratafs/issues/61)).
 - Queue worker startup, and an ambiguous column error in hybrid search ([#2](https://github.com/neul-labs/stratafs/pull/2)).
+- Remote source filters support `**` and match paths relative to the source root, so the default `.git/**` and `node_modules/**` excludes work ([#65](https://github.com/neul-labs/stratafs/issues/65)).
 
 ### Changed
 - Docs and README no longer present the GCS and Azure backends as working; they are marked planned and not implemented.
