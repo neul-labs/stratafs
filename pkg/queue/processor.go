@@ -316,6 +316,12 @@ func (p *StrataFSProcessor) processContentStreaming(directoryID, filePath string
 		// Generate embedding for this chunk
 		embedding, err := p.embedder.Embed(chunk.Content)
 		if err != nil {
+			// The chunker has no cancellation signal. Drain the remaining
+			// chunks so it can release the file without delaying the error.
+			go func() {
+				for range chunkCh {
+				}
+			}()
 			return fmt.Errorf("failed to generate embedding for chunk %d: %w", chunk.Index, err)
 		}
 

@@ -61,7 +61,7 @@ func NewEmbedder(cfg *config.Config) (*Embedder, error) {
 	// Update config with detected dimension
 	cfg.Embedding.Dimension = expectedDimension
 
-	fmt.Printf("FastEmbed model %s initialized successfully (dimension: %d)\n", cfg.Embedding.ModelInfo.Name, expectedDimension)
+	fmt.Fprintf(os.Stderr, "FastEmbed model %s initialized successfully (dimension: %d)\n", cfg.Embedding.ModelInfo.Name, expectedDimension)
 
 	return &Embedder{
 		model:     model,
