@@ -32,7 +32,7 @@ stratafs search "kubernetes deployment" --mode hybrid --limit 5
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--mode` | `hybrid` | `hybrid` \| `fulltext` \| `vector`. |
+| `--mode` | `hybrid` | `hybrid` \| `fulltext` \| `vector` \| `faceted` \| `weighted`. Any other value is an error. |
 | `--limit` | `10` | Maximum results to return. |
 | `--content` | `false` | Include the chunk content in the output. |
 | `--json` | `false` | Emit JSON instead of formatted text. |

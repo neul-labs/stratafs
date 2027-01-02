@@ -2,6 +2,7 @@ package chunking
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"regexp"
 	"strings"
@@ -191,70 +192,45 @@ func (c *SeparatorChunker) ChunkStream(reader io.Reader, options ChunkOptions) (
 		defer close(chunkCh)
 		defer close(errCh)
 
-		scanner := bufio.NewScanner(reader)
-
-		// Set custom split function based on separator
-		if options.Separator == "\n" {
-			scanner.Split(bufio.ScanLines)
-		} else {
-			scanner.Split(c.createSeparatorSplitter(options.Separator))
+		separator := options.Separator
+		if separator == "" {
+			separator = "\n"
 		}
+		scanner := bufio.NewScanner(reader)
+		scanner.Split(c.createSeparatorSplitter(separator))
 
-		var currentChunk strings.Builder
-		var overlapLines []string
-		globalOffset := 0
-		chunkIndex := 0
-
+		var current strings.Builder
+		offset, index := 0, 0
+		emit := func() {
+			content := strings.TrimSuffix(current.String(), separator)
+			if separator == "\n" {
+				content = strings.TrimSuffix(content, "\r")
+			}
+			chunkCh <- Chunk{Content: content, Offset: offset, Length: len(content), Index: index}
+			index++
+		}
 		for scanner.Scan() {
 			line := scanner.Text()
-			lineWithSep := line + options.Separator
-
-			// Check if adding this line would exceed chunk size
-			if currentChunk.Len() > 0 && currentChunk.Len()+len(lineWithSep) > options.ChunkSize {
-				// Emit current chunk
-				chunk := Chunk{
-					Content: strings.TrimSuffix(currentChunk.String(), options.Separator),
-					Offset:  globalOffset,
-					Length:  currentChunk.Len(),
-					Index:   chunkIndex,
+			if current.Len() > 0 && current.Len()+len(line) > options.ChunkSize {
+				emit()
+				// Keep only whole trailing lines that fit alongside the next line.
+				// Drop at least one line so the next offset always advances.
+				rest := current.String()
+				for len(rest) > 0 {
+					_, rest, _ = strings.Cut(rest, separator)
+					if len(rest) <= options.OverlapSize && len(rest)+len(line) <= options.ChunkSize {
+						break
+					}
 				}
-
-				select {
-				case chunkCh <- chunk:
-				case <-errCh:
-					return
-				}
-
-				// Start new chunk with overlap
-				currentChunk.Reset()
-				for _, overlapLine := range overlapLines {
-					currentChunk.WriteString(overlapLine)
-					currentChunk.WriteString(options.Separator)
-				}
-
-				globalOffset += chunk.Length - len(strings.Join(overlapLines, options.Separator))
-				chunkIndex++
+				offset += current.Len() - len(rest)
+				current.Reset()
+				current.WriteString(rest)
 			}
-
-			// Add line to current chunk
-			currentChunk.WriteString(lineWithSep)
-
-			// Maintain overlap buffer
-			overlapLines = append(overlapLines, line)
-			if len(overlapLines) > 10 { // Limit overlap buffer
-				overlapLines = overlapLines[1:]
-			}
+			current.WriteString(line)
+			current.WriteString(separator)
 		}
-
-		// Emit final chunk
-		if currentChunk.Len() > 0 {
-			chunk := Chunk{
-				Content: strings.TrimSuffix(currentChunk.String(), options.Separator),
-				Offset:  globalOffset,
-				Length:  currentChunk.Len(),
-				Index:   chunkIndex,
-			}
-			chunkCh <- chunk
+		if current.Len() > 0 {
+			emit()
 		}
 
 		if err := scanner.Err(); err != nil {
@@ -266,14 +242,13 @@ func (c *SeparatorChunker) ChunkStream(reader io.Reader, options ChunkOptions) (
 }
 
 func (c *SeparatorChunker) createSeparatorSplitter(separator string) bufio.SplitFunc {
+	sepBytes := []byte(separator)
 	return func(data []byte, atEOF bool) (advance int, token []byte, err error) {
 		if atEOF && len(data) == 0 {
 			return 0, nil, nil
 		}
 
-		// Find separator
-		sepBytes := []byte(separator)
-		if i := strings.Index(string(data), separator); i >= 0 {
+		if i := bytes.Index(data, sepBytes); i >= 0 {
 			return i + len(sepBytes), data[0:i], nil
 		}
 
@@ -344,81 +319,14 @@ func (c *SentenceChunker) ChunkStream(reader io.Reader, options ChunkOptions) (<
 		}
 
 		text := string(content)
-		boundaries := sentenceBoundary.FindAllStringSubmatchIndex(text, -1)
-		sentences := make([]string, 0, len(boundaries)+1)
+		var sentences []string
 		start := 0
-		for _, boundary := range boundaries {
-			// Keep the punctuation in the sentence and skip the following whitespace.
+		for _, boundary := range sentenceBoundary.FindAllStringSubmatchIndex(text, -1) {
 			sentences = append(sentences, text[start:boundary[3]])
 			start = boundary[1]
 		}
 		sentences = append(sentences, text[start:])
-
-		var currentChunk strings.Builder
-		var overlapSentences []string
-		globalOffset := 0
-		chunkIndex := 0
-
-		for _, sentence := range sentences {
-			sentence = strings.TrimSpace(sentence)
-			if sentence == "" {
-				continue
-			}
-
-			// Check if adding this sentence would exceed chunk size
-			if currentChunk.Len() > 0 && currentChunk.Len()+len(sentence)+1 > options.ChunkSize {
-				// Emit current chunk
-				chunk := Chunk{
-					Content: strings.TrimSpace(currentChunk.String()),
-					Offset:  globalOffset,
-					Length:  currentChunk.Len(),
-					Index:   chunkIndex,
-				}
-
-				select {
-				case chunkCh <- chunk:
-				case <-errCh:
-					return
-				}
-
-				// Start new chunk with overlap
-				currentChunk.Reset()
-				for _, overlapSentence := range overlapSentences {
-					if currentChunk.Len() > 0 {
-						currentChunk.WriteString(" ")
-					}
-					currentChunk.WriteString(overlapSentence)
-				}
-
-				if currentChunk.Len() > 0 {
-					globalOffset += chunk.Length - currentChunk.Len()
-				} else {
-					globalOffset += chunk.Length
-				}
-				chunkIndex++
-			}
-
-			// Add sentence to current chunk
-			if currentChunk.Len() > 0 {
-				currentChunk.WriteString(" ")
-			}
-			currentChunk.WriteString(sentence)
-
-			// Maintain overlap buffer
-			overlapSentences = append(overlapSentences, sentence)
-			if len(overlapSentences) > 3 { // Keep last 3 sentences for overlap
-				overlapSentences = overlapSentences[1:]
-			}
-		}
-
-		// Emit final chunk
-		if currentChunk.Len() > 0 {
-			chunk := Chunk{
-				Content: strings.TrimSpace(currentChunk.String()),
-				Offset:  globalOffset,
-				Length:  currentChunk.Len(),
-				Index:   chunkIndex,
-			}
+		for _, chunk := range groupParts(text, sentences, options.ChunkSize, options.OverlapSize) {
 			chunkCh <- chunk
 		}
 	}()
@@ -516,94 +424,46 @@ func (c *TokenChunker) chunkByTokens(text string, options ChunkOptions) ([]Chunk
 	maxChars := maxTokens * charsPerToken
 	overlapChars := (options.OverlapSize * charsPerToken) / 10 // ~10% overlap in token terms
 
-	words := c.tokenize(text)
-	if len(words) == 0 {
-		return nil, nil
-	}
-
-	var chunks []Chunk
-	var currentChunk strings.Builder
-	var overlapBuffer []string
-	globalOffset := 0
-	chunkIndex := 0
-
-	for _, word := range words {
-		wordWithSpace := word + " "
-
-		// Check if adding this word would exceed the token limit
-		if currentChunk.Len() > 0 && currentChunk.Len()+len(wordWithSpace) > maxChars {
-			// Emit current chunk
-			chunk := Chunk{
-				Content: strings.TrimSpace(currentChunk.String()),
-				Offset:  globalOffset,
-				Length:  currentChunk.Len(),
-				Index:   chunkIndex,
-			}
-			chunks = append(chunks, chunk)
-
-			// Start new chunk with overlap
-			currentChunk.Reset()
-			for _, overlapWord := range overlapBuffer {
-				currentChunk.WriteString(overlapWord)
-				currentChunk.WriteString(" ")
-			}
-
-			if currentChunk.Len() > 0 {
-				globalOffset += chunk.Length - currentChunk.Len()
-			} else {
-				globalOffset += chunk.Length
-			}
-			chunkIndex++
-		}
-
-		currentChunk.WriteString(wordWithSpace)
-
-		// Maintain overlap buffer
-		overlapBuffer = append(overlapBuffer, word)
-		overlapSize := 0
-		for _, w := range overlapBuffer {
-			overlapSize += len(w) + 1
-		}
-		for overlapSize > overlapChars && len(overlapBuffer) > 1 {
-			overlapSize -= len(overlapBuffer[0]) + 1
-			overlapBuffer = overlapBuffer[1:]
-		}
-	}
-
-	// Emit final chunk
-	if currentChunk.Len() > 0 {
-		chunk := Chunk{
-			Content: strings.TrimSpace(currentChunk.String()),
-			Offset:  globalOffset,
-			Length:  currentChunk.Len(),
-			Index:   chunkIndex,
-		}
-		chunks = append(chunks, chunk)
-	}
-
-	return chunks, nil
+	words := strings.FieldsFunc(text, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\r' || r == '\n'
+	})
+	return groupParts(text, words, maxChars, overlapChars), nil
 }
 
-// tokenize splits text into words/tokens
-func (c *TokenChunker) tokenize(text string) []string {
-	// Split on whitespace and punctuation boundaries
-	var words []string
-	var current strings.Builder
-
-	for _, r := range text {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			if current.Len() > 0 {
-				words = append(words, current.String())
-				current.Reset()
-			}
-		} else {
-			current.WriteRune(r)
+// groupParts slices the source instead of joining words or sentences with
+// invented spaces. Keep whole parts in the overlap and always advance.
+func groupParts(text string, parts []string, limit, overlap int) []Chunk {
+	var chunks []Chunk
+	var starts []int
+	end := 0
+	emit := func() {
+		start := starts[0]
+		chunks = append(chunks, Chunk{
+			Content: strings.Clone(text[start:end]),
+			Offset:  start,
+			Length:  end - start,
+			Index:   len(chunks),
+		})
+	}
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
 		}
+		start := end + strings.Index(text[end:], part)
+		nextEnd := start + len(part)
+		if len(starts) > 0 && nextEnd-starts[0] > limit {
+			emit()
+			starts = starts[1:]
+			for len(starts) > 0 && (end-starts[0] > overlap || nextEnd-starts[0] > limit) {
+				starts = starts[1:]
+			}
+		}
+		starts = append(starts, start)
+		end = nextEnd
 	}
-
-	if current.Len() > 0 {
-		words = append(words, current.String())
+	if len(starts) > 0 {
+		emit()
 	}
-
-	return words
+	return chunks
 }
