@@ -314,49 +314,28 @@ func (db *DB) UpsertChunk(fileID int64, content string, embedding []float32, off
 		return nil, fmt.Errorf("failed to compress content: %w", err)
 	}
 
-	// First try to update existing chunk
-	var result sql.Result
+	// Insert or update in one statement. A separate UPDATE-then-INSERT lets
+	// two writers for the same (file_id, offset) both see no row and then
+	// collide on idx_chunks_file_offset.
+	var storedCompressed interface{} // NULL unless compressed
+	storedContent := content
 	if isCompressed {
-		result, err = db.conn.Exec(`
-			UPDATE file_chunks
-			SET content=?, content_compressed=?, is_compressed=?, embedding=?, length=?, updated_at=CURRENT_TIMESTAMP, deleted_at=NULL
-			WHERE file_id=? AND offset=?`,
-			"", compressedData, true, embeddingBytes, length, fileID, offset)
-	} else {
-		result, err = db.conn.Exec(`
-			UPDATE file_chunks
-			SET content=?, content_compressed=?, is_compressed=?, embedding=?, length=?, updated_at=CURRENT_TIMESTAMP, deleted_at=NULL
-			WHERE file_id=? AND offset=?`,
-			content, nil, false, embeddingBytes, length, fileID, offset)
+		storedContent, storedCompressed = "", compressedData
 	}
-
+	_, err = db.conn.Exec(`
+		INSERT INTO file_chunks (file_id, content, content_compressed, is_compressed, embedding, offset, length, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		ON CONFLICT(file_id, offset) DO UPDATE SET
+			content=excluded.content,
+			content_compressed=excluded.content_compressed,
+			is_compressed=excluded.is_compressed,
+			embedding=excluded.embedding,
+			length=excluded.length,
+			updated_at=CURRENT_TIMESTAMP,
+			deleted_at=NULL`,
+		fileID, storedContent, storedCompressed, isCompressed, embeddingBytes, offset, length)
 	if err != nil {
-		return nil, fmt.Errorf("failed to update chunk: %w", err)
-	}
-
-	// Check if we updated a row
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get rows affected: %w", err)
-	}
-
-	// If we didn't update a row, insert a new one
-	if rowsAffected == 0 {
-		if isCompressed {
-			_, err = db.conn.Exec(`
-				INSERT INTO file_chunks (file_id, content, content_compressed, is_compressed, embedding, offset, length, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-				fileID, "", compressedData, true, embeddingBytes, offset, length)
-		} else {
-			_, err = db.conn.Exec(`
-				INSERT INTO file_chunks (file_id, content, content_compressed, is_compressed, embedding, offset, length, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-				fileID, content, nil, false, embeddingBytes, offset, length)
-		}
-
-		if err != nil {
-			return nil, fmt.Errorf("failed to insert chunk: %w", err)
-		}
+		return nil, fmt.Errorf("failed to upsert chunk: %w", err)
 	}
 
 	// Retrieve the chunk
